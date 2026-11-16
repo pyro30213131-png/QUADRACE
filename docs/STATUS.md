@@ -4,7 +4,7 @@ Last updated: 2026-11-15.
 
 ## Current milestone
 
-**Milestone 3 (PPO and hover): the exit test is met locally; CI has not run on the final commits.** Milestones 0, 1 and 2 are done (CI green on both systems). Milestone 4 has not been started, per the session protocol; it waits for the owner's go.
+**Milestone 3 (PPO and hover): done.** The exit test is met and CI is green on both systems (run #6). Milestones 0 to 3 are done. Milestone 4 has not been started, per the session protocol; it waits for the owner's go.
 
 Milestone 3 exit test: the hover evaluation (handoff section 8): 200 episodes with a deterministic policy, pass when in at least 95% of them the drone stays within 0.1 m of the target for the final 10 s.
 
@@ -15,11 +15,11 @@ Milestone 3 exit test: the hover evaluation (handoff section 8): 200 episodes wi
 | Hover task in the Rust simulator (22-value observation, reward, resets, seeded RNG, full `reset()`/`step()`) | **Done locally.** 71 Rust tests and 24 Python tests; all 24 deliberate bugs caught. |
 | `QuadVecEnv`, per-term reward logging, `train.py`, `evaluate.py`, `configs/ppo.yaml`, `configs/task_hover.yaml` | **Done locally.** |
 | Hover evaluation passes (exit test) | **Met.** Three training seeds (50 million steps, 4 to 5 minutes each) score 200, 199 and 200 of 200 (need 190). An independent check on 500 episodes of a new seed gives 497, 500 and 500. |
-| CI green on the final commits (handoff rule 9) | **Not verified.** The hover-task commits are local only. |
+| CI green on the final commits (handoff rule 9) | **Met.** CI run #6 (commit `ff232df`, everything including the viewer) passed every step on `windows-latest` (285 s) and `ubuntu-latest` (130 s), with PyTorch, Rerun and matplotlib installed. |
 
 ## Owner actions (what only you can do)
 
-1. **Push when you are ready** (`git push`, a normal push; I only push when asked), then check the Actions page: https://github.com/pyro30213131-png/QUADRACE/actions. These commits add the Rust hover task and about 100 more Python tests; if either job fails, send me the failing step's log. When both are green, milestone 3 is done and I wait for your go on milestone 4.
+1. **Nothing is waiting on you for milestone 3.** Say go when you want milestone 4 (gates). Rerun is already installed; ffmpeg is not needed until milestone 8.
 2. **Optional: look at the reset choices** in `docs/milestone-3.md` ("Choices worth knowing", item 5): the handoff left some details of the hover reset open (start yaw, how "up to 2 m/s" is sampled), and I chose.
 3. **Note on the commit identity.** Commits carry your existing git identity (`git config user.name` and `user.email`). The repo is public (GitHub's API answered without a login), so that name and the commit email are visible to everyone. If you want a different email, tell me before more commits pile up: changing the commits already pushed means another history rewrite and force-push.
 
@@ -43,7 +43,7 @@ Measured on 2026-11-15 on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.
 | `maturin develop --release` | builds and installs (exit code 0) |
 | Mutation check on `ref_sim.py` (milestone 1) | 15 deliberate bugs, all caught (one needed a new test, added) |
 | Mutation check on the Rust code (milestone 2) | 14 deliberate bugs, all caught (one needed a new test, one needed the drag-enabled parity test) |
-| CI runs #1 to #5 on GitHub (milestones 0 to 3, up to the PPO commits) | both `windows-latest` and `ubuntu-latest` passed every step, every time (#5: Ubuntu 149 s, Windows 341 s, with PyTorch) |
+| CI runs #1 to #6 on GitHub (milestones 0 to 3) | both `windows-latest` and `ubuntu-latest` passed every step, every time (#6, the final milestone 3 commit: Ubuntu 130 s, Windows 285 s) |
 | Fresh clone of `3efb6d2` from GitHub, built and tested here | fmt, clippy, 38 Rust tests, `maturin develop --release`, 71 Python tests: all passed |
 
 The individual numbers (parity differences, throughput table, physics checks, PPO cross-check tables) are in `docs/milestone-1.md`, `docs/milestone-2.md` and `docs/milestone-3.md`. No test was weakened, skipped or deleted.
@@ -67,7 +67,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 - Versions checked against current sources: crates.io, the PyO3 getting-started guide, PyPI, GitHub releases. Full table in `README.md`.
 - **Milestone 1:** `python/quadrace/ref_sim.py` (one quadrotor in NumPy float64: rigid body with RK4, rate controller, mixing and allocation, motor lag, action mapping, optional linear drag), `tests/test_ref_sim.py` (31 test cases) and `docs/milestone-1.md`. Pushed; CI green.
 - **Milestone 2:** the Rust simulator in `crates/quadsim/src/` (`math.rs`, `params.rs`, `motors.rs`, `controller.rs`, `dynamics.rs`, `env.rs`, `batch.rs`, and the PyO3 `QuadSim` class in `lib.rs`), `tests/test_parity.py`, `tests/test_determinism.py`, 38 Rust unit tests, `benches/step.rs` (criterion) and `docs/milestone-2.md`. Dependencies added: `rayon` 1.12 and, for benchmarks only, `criterion` 0.8 (both approved in CLAUDE.md). Pushed; CI green.
-- **Milestone 3, part 2 (local, not pushed):** the hover task in the Rust simulator (`env.rs`, `batch.rs`, `lib.rs`; the `rand` 0.10 and `rand_pcg` 0.10 crates, approved in CLAUDE.md), `configs/task_hover.yaml`, `configs/ppo.yaml`, `QuadVecEnv`, `train.py`, `evaluate.py`, and tests (`test_hover_env.py`, `test_hover_training.py`, more in `test_ppo.py`, and Rust tests). `docs/milestone-3.md` is final. Trained policies live in `runs/` (not committed).
+- **Milestone 3, part 2 (pushed; CI green):** the hover task in the Rust simulator (`env.rs`, `batch.rs`, `lib.rs`; the `rand` 0.10 and `rand_pcg` 0.10 crates, approved in CLAUDE.md), `configs/task_hover.yaml`, `configs/ppo.yaml`, `QuadVecEnv`, `train.py`, `evaluate.py`, and tests (`test_hover_env.py`, `test_hover_training.py`, more in `test_ppo.py`, and Rust tests). `docs/milestone-3.md` is final. Trained policies live in `runs/` (not committed).
 - **Milestone 3, part 1 (pushed; CI green):** `python/quadrace/ppo.py`, `vec_env.py`, `ppo_crosscheck.py`, `tests/test_ppo.py`, `docs/tuning-log.md`. Installed in `.venv` on 2026-11-15 with the owner's go-ahead: PyTorch 2.14.1 with CUDA 12.6 (a 2.42 GB download from `download.pytorch.org`; the driver supports CUDA 12.9, so the CUDA 13 builds would not work), TensorBoard 2.21.0, gymnasium 1.4.0 and Stable-Baselines3 2.9.2 (all approved in CLAUDE.md; the last for the cross-check only). Free disk space on C: is now about 12.5 GB. CI installs CPU PyTorch 2.14.1.
 
 ## Things that were unverified and now are
@@ -81,7 +81,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 
 ## Still unverified
 
-1. **CI on the hover-task commits.** Local only. They add the Rust hover task, the `rand` crates, and about 100 more Python tests (156 in total, about 110 s here). The PPO commits already passed CI (run #5). Failures I can imagine: a slow runner, or a platform difference in the `rand` crates (the generators are specified to be identical across platforms, but nothing has run on Linux).
+1. **Cross-platform results of the random resets.** CI passes on Linux, and the determinism tests show identical results for any thread count, but I have not compared the exact random numbers between Windows and Linux. The generators are specified to be identical across platforms; the tests do not rely on specific values.
 2. **Hover result on one set of settings.** The exit test is passed on three training seeds with the handoff's settings, but only those; other settings were not explored. A few episodes (about 0.2 to 0.4%) end early (the drone hits the ground); I suspect extreme starts (0.5 m up, falling at 2 m/s, tilted 0.5 rad) but did not check.
 3. **PPO versus Stable-Baselines3 is "within noise".** Only 3 seeds each, with a large spread.
 4. **Throughput on other machines.** The numbers are from one laptop (Intel i5-13450HX) with about 10 percent run-to-run noise. The "16,384 drones is slower on one thread because of the cache" explanation is a guess.
@@ -104,7 +104,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 
 ## Next
 
-Once CI is green on the milestone 3 commits and you say go, milestone 4 is gates: `track.rs` (gates, the crossing test with unit tests), the 43-value racing observation, the reward (progress, gate bonus, rate and action penalties, crash), episode ends and random-gate resets, the figure-8 track, a Rerun replay and a live view of the current policy, and monitoring metrics; exit test: on the figure-8 with 2.0x gate openings, the drone passes 3 gates in a row in 90% of episodes. It will need Rerun (`rerun-sdk`) and matplotlib, which are approved in CLAUDE.md but not installed (I will check their size first and ask if over 100 MB). New physics or interface changes go into `ref_sim.py`/the parity tests first. I have not started it. Read handoff sections 5 and 8 first.
+When you say go, milestone 4 is gates: `track.rs` (gates, the crossing test with unit tests), the 43-value racing observation, the reward (progress, gate bonus, rate and action penalties, crash), episode ends and random-gate resets, the figure-8 track, a Rerun replay and a live view of the current policy, and monitoring metrics; exit test: on the figure-8 with 2.0x gate openings, the drone passes 3 gates in a row in 90% of episodes. Rerun and matplotlib are already installed (the hover viewer in `viz.py` is a starting point for the Rerun replay and the live view). New physics or interface changes go into `ref_sim.py`/the parity tests first. I have not started it. Read handoff sections 5 and 8 first.
 
 ## Parked ideas (not to be worked on)
 

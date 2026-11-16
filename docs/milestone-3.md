@@ -1,6 +1,6 @@
 # Milestone 3: PPO and hover
 
-> **Exit test met locally: on three training seeds, the hover evaluation passes (199 to 200 of 200 episodes; the requirement is 95%).** CI has not run on the final commits because they are not pushed. The handoff says CI must be green before a milestone is reported done, so treat this milestone as done once they are pushed and both CI jobs are green. See `docs/STATUS.md`.
+> **Milestone 3 is done: on three training seeds, the hover evaluation passes (199 to 200 of 200 episodes; the requirement is 95%), and CI is green.** CI run #6 passed every step on both Windows (285 s) and Ubuntu (130 s). See `docs/STATUS.md`.
 
 Exit test (handoff sections 8 and 10): over 200 episodes with a deterministic policy, in at least 95% the drone stays within 0.1 m of the hover target for the final 10 s.
 
@@ -115,7 +115,7 @@ The observation and reward add almost nothing to the physics cost (0.85 million 
 | `pytest -q` | 177 passed in 82 s |
 | `cargo test -p quadsim` | 71 passed |
 | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` | pass |
-| Earlier CI runs (#1 to #5) | all passed on Windows and Ubuntu; #5 was the PPO commits with PyTorch installed |
+| CI runs (#1 to #6) | all passed on Windows and Ubuntu; **#6 is the final milestone 3 commit** (Ubuntu 130 s, Windows 285 s, with PyTorch, Rerun and matplotlib installed) |
 
 ### Do the tests catch a wrong implementation? (mutation checks)
 
@@ -189,7 +189,6 @@ The stress demo is chosen for tilt only: the starts are still drawn from the tas
 
 ## Things not done or not verified
 
-- **CI on the final commits** (see the banner). Not pushed.
 - **Only the hover task exists.** Gates, the racing observation and reward, and the Rerun views are milestone 4.
 - **Three seeds, one set of settings.** The exit test is passed on all three, but I did not explore other settings; the handoff's defaults worked.
 - **Two failure cases remain unexplained.** A few episodes end early (2 of 500 on one check, 1 of 200 on another). The reset can start a drone 0.5 m up while falling at 2 m/s and tilted by 0.5 rad, which may be too hard to recover from with the thrust available; I did not check this.
