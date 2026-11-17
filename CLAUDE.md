@@ -35,8 +35,11 @@ pytest tests/test_parity.py -k <pattern> -q        # one Python test
 cargo clippy --all-targets -- -D warnings          # Rust lint
 cargo fmt --check                                  # Rust format check
 cargo bench -p quadsim                             # simulator benchmark
-python -m quadrace.train --config configs/ppo.yaml # train (ask first if over 1 hour)
-python -m quadrace.evaluate --checkpoint <path>    # 200-episode evaluation
+python -m quadrace.train --config configs/ppo.yaml # train hover (ask first if over 1 hour)
+python -m quadrace.train --task configs/track_fig8.yaml --run-name race1 [--live-view]   # train racing; --live-view streams to Rerun
+python -m quadrace.evaluate --checkpoint <path>    # 200-episode hover evaluation
+python -m quadrace.evaluate --checkpoint <path> --task configs/track_fig8.yaml   # race evaluation (3 gates in a row, laps)
+python -m quadrace.race_viz --checkpoint <path> --rerun   # watch a racing policy: top-down PNG, Rerun replay
 python -m quadrace.ppo_crosscheck --env CartPole-v1 --seeds 1 2 3   # PPO vs Stable-Baselines3 (also Pendulum-v1)
 python -m quadrace.viz --checkpoint <path> --rerun # watch a hover policy fly: GIF + PNG, and the Rerun viewer
 tensorboard --logdir runs                          # training metrics
@@ -46,8 +49,8 @@ Run the single-test form while iterating. Run the full suites before reporting a
 
 ## Key folders
 
-- `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (obs, reward, resets), `batch.rs` (rayon), `lib.rs` (PyO3 API).
-- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `viz.py`, `replay_progress.py`, `baseline.py`.
+- `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (state, hover task), `race.rs` (racing task: obs, reward, ends, resets), `batch.rs` (rayon), `lib.rs` (PyO3 API).
+- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `replay_progress.py`, `baseline.py` (the last two: milestone 8).
 - `configs/`: every physical constant and hyperparameter, as YAML.
 - `tests/`: parity and environment tests. `docs/`: status, milestone pages, tuning log.
 - `data/external/`: owner-supplied files. Never committed.
