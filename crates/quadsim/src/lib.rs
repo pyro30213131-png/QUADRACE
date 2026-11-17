@@ -20,6 +20,7 @@ pub mod env;
 pub mod math;
 pub mod motors;
 pub mod params;
+pub mod track;
 
 use numpy::ndarray::{Array1, ArrayView1};
 
