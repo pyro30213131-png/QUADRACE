@@ -2,7 +2,9 @@
 
 A batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. State-based only: no camera, no hardware.
 
-**Status: milestones 0 (setup) and 1 (the NumPy reference simulator) are done. Milestone 2 (the Rust simulator) is also done, with CI green on Windows and Ubuntu.** Milestone 3 (PPO and hover) is done, with CI green on Windows and Ubuntu: the hand-written PPO learns CartPole and Pendulum about as well as Stable-Baselines3 (3 seeds each), and a policy it trains to hover on the Rust simulator passes the hover evaluation on all 3 training seeds (199 to 200 of 200 episodes within 0.1 m of the target for the final 10 s; 95% is required), at about 215,000 to 260,000 environment steps per second on the RTX 4050 ([docs/milestone-3.md](docs/milestone-3.md)). You can watch a trained hover policy fly, in an interactive 3D Rerun window or as a GIF, with `python -m quadrace.viz --checkpoint <path> --rerun`. Gate racing, the project's headline task, has not been trained yet. Measured so far, on one laptop (Intel i5-13450HX, release build): the Rust simulator agrees with the NumPy reference to about 1e-14 after one second of flight on 100 random states, and it steps about 4.8 million drone-steps per second on 16 threads (4,096 drones; 0.85 million on one thread). Details: [docs/milestone-2.md](docs/milestone-2.md). The full spec is in [AGENT_HANDOFF.md](AGENT_HANDOFF.md); current progress is in [docs/STATUS.md](docs/STATUS.md).
+**Status: milestones 0 (setup), 1 (the NumPy reference simulator), 2 (the Rust simulator) and 3 (PPO and hover) are done, with CI green on Windows and Ubuntu. Milestone 4 (gates) is done locally and waits for a push and a CI run.** The hand-written PPO learns CartPole and Pendulum about as well as Stable-Baselines3 (3 seeds each), and a policy it trains to hover on the Rust simulator passes the hover evaluation on all 3 training seeds (199 to 200 of 200 episodes within 0.1 m of the target for the final 10 s; 95% is required) ([docs/milestone-3.md](docs/milestone-3.md)). Gate racing, the project's headline task, now works on the figure-8 track with 2.0x gate openings: a policy trained for about 4 minutes passes 3 gates in a row in 200 of 200 evaluation episodes on all 3 seeds (90% is required), completes laps in about 3.4 s at up to 19 m/s, and does so too in 185 to 193 of 200 episodes from random training starts; training runs at about 200,000 environment steps per second on the RTX 4050, and the racing simulator steps 1.6 million drones per second on 16 threads ([docs/milestone-4.md](docs/milestone-4.md)). Tighter gates (1.0x) and the Split-S track are later milestones. You can watch a trained policy fly in an interactive 3D Rerun window: `python -m quadrace.viz --checkpoint <path> --rerun` for hover, `python -m quadrace.race_viz --checkpoint <path> --rerun` for racing (and `train.py --live-view` streams a race policy while it trains). Measured on one laptop (Intel i5-13450HX, release build): the Rust simulator agrees with the NumPy reference to about 1e-14 after one second of flight on 100 random states, and steps about 4.8 million drone-steps per second on 16 threads for physics alone (0.85 million on one thread) ([docs/milestone-2.md](docs/milestone-2.md)). The full spec is in [AGENT_HANDOFF.md](AGENT_HANDOFF.md); current progress is in [docs/STATUS.md](docs/STATUS.md).
+
+![The figure-8 track from above with a trained policy's path coloured by speed](docs/images/race_fig8_top_down.png)
 
 ## Setup (native Windows, PowerShell)
 
@@ -40,9 +42,9 @@ pytest -q
 ```
 Cargo.toml                 Cargo workspace
 pyproject.toml             maturin build configuration
-crates/quadsim/            the Rust simulator (physics, batching, PyO3 API, benchmark)
+crates/quadsim/            the Rust simulator (physics, gates, the hover and race tasks, batching, PyO3 API, benchmark)
 python/quadsim/            thin Python package that re-exports the compiled module
-python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py) and viz.py (watch a policy fly)
+python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py, monitor.py) and viz.py, race_viz.py (watch a policy fly)
 configs/                   every physical constant and hyperparameter, as YAML
 tests/                     Python tests
 docs/                      status, milestone pages, tuning log

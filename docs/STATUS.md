@@ -1,36 +1,44 @@
 # STATUS
 
-Last updated: 2026-11-15.
+Last updated: 2026-11-17.
 
 ## Current milestone
 
-**Milestone 3 (PPO and hover): done.** The exit test is met and CI is green on both systems (run #6). Milestones 0 to 3 are done. Milestone 4 has not been started, per the session protocol; it waits for the owner's go.
+**Milestone 4 (gates): done locally; not pushed, so CI has not run on it yet.** The exit test is met on three training seeds. Milestones 0 to 3 are done with CI green (run #6). Milestone 5 (full lap, curriculum to 1.0x) has not been started, per the session protocol; it waits for the owner's go.
 
-Milestone 3 exit test: the hover evaluation (handoff section 8): 200 episodes with a deterministic policy, pass when in at least 95% of them the drone stays within 0.1 m of the target for the final 10 s.
+Milestone 4 exit test (handoff section 10): on the figure-8 at 2.0x openings, the drone passes 3 gates in a row in 90% of episodes.
 
 | Part | State |
 | --- | --- |
-| `ppo.py`, hand-written PPO, checkpointing with observation statistics | **Done.** 47 tests; all 18 deliberate bugs caught. CI run #5 (PPO commits, with PyTorch) green on both systems. |
-| Checks on CartPole and Pendulum against Stable-Baselines3 | **Done.** Both implementations learn both problems on all 3 seeds at about the same speed (tables in `docs/milestone-3.md`). |
-| Hover task in the Rust simulator (22-value observation, reward, resets, seeded RNG, full `reset()`/`step()`) | **Done locally.** 71 Rust tests and 24 Python tests; all 24 deliberate bugs caught. |
-| `QuadVecEnv`, per-term reward logging, `train.py`, `evaluate.py`, `configs/ppo.yaml`, `configs/task_hover.yaml` | **Done locally.** |
-| Hover evaluation passes (exit test) | **Met.** Three training seeds (50 million steps, 4 to 5 minutes each) score 200, 199 and 200 of 200 (need 190). An independent check on 500 episodes of a new seed gives 497, 500 and 500. |
-| CI green on the final commits (handoff rule 9) | **Met.** CI run #6 (commit `ff232df`, everything including the viewer) passed every step on `windows-latest` (285 s) and `ubuntu-latest` (130 s), with PyTorch, Rerun and matplotlib installed. |
+| `track.rs`: gates, the crossing test | **Done.** 22 Rust tests. |
+| `race.rs`: 43-value observation, reward (5 terms), 7 termination causes, random-gate and start-line resets | **Done.** 45 Rust tests; a NumPy re-implementation of the rules agrees with Rust on 400 scenarios (`tests/test_race_env.py`). |
+| Mutation check on `track.rs` and `race.rs` | **Done.** 57 deliberate bugs: 54 caught at once; of the other 3, one was a faulty mutation, one a real gap (now covered), one an equivalent bug (chord vs substep path, millimetres). 56 of 56 meaningful bugs caught. |
+| `configs/track_fig8.yaml` | **Done.** Checked against the handoff's formula by a test. |
+| Monitoring (`monitor.py`), race evaluation (`evaluate.py`), live view and replay (`race_viz.py`), `train.py --live-view` | **Done.** 33 more Python tests; the live view was tested with a file sink, not watched in a window. |
+| Exit test | **Met.** Seeds 1, 2, 3 (20 million steps, about 4 minutes each): 200, 200 and 200 of 200 episodes pass 3 gates in a row from the start line (need 180); from random training starts 187, 185 and 193 of 200. Checked independently with NumPy on true positions. Lap time 3.36 to 3.39 s at up to 19.5 m/s. |
+| CI green on these commits (handoff rule 9) | **Not yet.** Waits for a push (the owner decides when). |
+
+Milestone 3 (PPO and hover) stays done: hover exit test met (200, 199, 200 of 200), CI run #6 green on `windows-latest` (285 s) and `ubuntu-latest` (130 s). The same three hover policies still score 200, 199, 200 on the milestone 4 build.
 
 ## Owner actions (what only you can do)
 
-1. **Nothing is waiting on you for milestone 3.** Say go when you want milestone 4 (gates). Rerun is already installed; ffmpeg is not needed until milestone 8.
-2. **Optional: look at the reset choices** in `docs/milestone-3.md` ("Choices worth knowing", item 5): the handoff left some details of the hover reset open (start yaw, how "up to 2 m/s" is sampled), and I chose.
-3. **Note on the commit identity.** Commits carry your existing git identity (`git config user.name` and `user.email`). The repo is public (GitHub's API answered without a login), so that name and the commit email are visible to everyone. If you want a different email, tell me before more commits pile up: changing the commits already pushed means another history rewrite and force-push.
+1. **Decide whether to push.** The milestone 3 docs commit (`40510bb`) and all the milestone 4 commits are local. CI should be green on both systems before milestone 4 counts as finished (handoff rule 9).
+2. **Check one reading of the handoff** (`docs/milestone-4.md`, "Choices worth knowing", item 1): I took "opening 1.0 m" to mean the full side of the square opening (`h = 0.5 m` at 1.0x). If the handoff meant `h = 1.0 m`, the gates are half as wide as intended and it is one number in `configs/track_fig8.yaml`.
+3. **Look at it.** `python -m quadrace.race_viz --checkpoint runs\race_fig8_seed1\checkpoint_000152.pt --rerun` opens the Rerun replay (the files are in `runs\renders\`). Say go when you want milestone 5.
+4. **Note on the commit identity.** Commits carry your existing git identity (`git config user.name` and `user.email`). The repo is public (GitHub's API answered without a login), so that name and the commit email are visible to everyone. If you want a different email, tell me before more commits pile up: changing the commits already pushed means another history rewrite and force-push.
 
 ## Last test results
 
-Measured on 2026-11-15 on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.4):
+Measured on 2026-11-17 on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.4):
 
 | Check | Result |
 | --- | --- |
-| `pytest -q` | 177 passed in 82 s (12 setup, 31 reference simulator, 23 parity, 5 determinism, 47 PPO, 24 hover environment, 14 training and evaluation, 21 viewer) |
-| `cargo test -p quadsim` | 71 passed, 0 failed |
+| `pytest -q` | 243 passed in 126 s (12 setup, 31 reference simulator, 23 parity, 5 determinism, 47 PPO, 24 hover environment, 14 hover training and evaluation, 21 hover viewer, 33 race environment, 21 race training and evaluation, 12 race viewer) |
+| `cargo test -p quadsim` | 138 passed, 0 failed (22 gates, 45 racing task, 71 earlier) |
+| Race evaluation, handoff settings, 20 million steps, seeds 1, 2, 3 | 3 gates in a row from the start line (0.1 m start noise): 200, 200, 200 of 200 (need 180); every episode also completes laps (3.36 to 3.39 s, 72 gates in 30 s). From random training starts: 187, 185, 193 of 200. Independent NumPy check of the passes on true positions agrees (72 each). |
+| Race training speed (idle machine) | about 200,000 environment steps per second end to end (target 100,000); simulator alone with the racing task 0.46 million per second on 1 thread, 1.6 million on 16 (`cargo bench -p quadsim -- race_task_step`) |
+| Hand-written gate chaser (no learning) | completes the lap at 3, 4, 6 m/s in 16.5, 12.7, 8.7 s (the learned policies: 3.36 s) |
+| Mutation check on `track.rs` and `race.rs` | 57 deliberate bugs, 56 meaningful ones all caught (two tests added for gaps found; one equivalent bug explained in `docs/milestone-4.md`) |
 | Hover evaluation, handoff settings, 50 million steps, seeds 1, 2, 3 | 200, 199 and 200 of 200 episodes pass (need 95%); median worst distance in the final 10 s about 0.4 to 1 mm. Independent check (500 episodes, new seed, true positions): 497, 500, 500. |
 | Hover evaluation of a hand-written controller (no learning) | 200 of 200; the same controller aimed 0.3 m off: 0 of 200 |
 | Whole training loop speed | about 215,000 to 260,000 environment steps per second on the RTX 4050 (target: 100,000) |
@@ -67,6 +75,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 - Versions checked against current sources: crates.io, the PyO3 getting-started guide, PyPI, GitHub releases. Full table in `README.md`.
 - **Milestone 1:** `python/quadrace/ref_sim.py` (one quadrotor in NumPy float64: rigid body with RK4, rate controller, mixing and allocation, motor lag, action mapping, optional linear drag), `tests/test_ref_sim.py` (31 test cases) and `docs/milestone-1.md`. Pushed; CI green.
 - **Milestone 2:** the Rust simulator in `crates/quadsim/src/` (`math.rs`, `params.rs`, `motors.rs`, `controller.rs`, `dynamics.rs`, `env.rs`, `batch.rs`, and the PyO3 `QuadSim` class in `lib.rs`), `tests/test_parity.py`, `tests/test_determinism.py`, 38 Rust unit tests, `benches/step.rs` (criterion) and `docs/milestone-2.md`. Dependencies added: `rayon` 1.12 and, for benchmarks only, `criterion` 0.8 (both approved in CLAUDE.md). Pushed; CI green.
+- **Milestone 4 (local commits, not pushed):** `track.rs` and `race.rs` in the Rust simulator (a `Task` enum in `env.rs` lets one batch fly hover or race; `batch.rs` and `lib.rs` wired up), `configs/track_fig8.yaml`, `monitor.py`, `evaluate_race` in `evaluate.py`, `race_viz.py` (Rerun replay, live view, top-down picture), `train.py` options (`--task` for race, `--live-view`, `--live-view-file`), a `race_task_step` benchmark, the `GateChaser` test controller, and tests (`test_race_env.py`, `test_race_training.py`, `test_race_viz.py`, Rust tests). `docs/milestone-4.md` is final; `docs/images/race_fig8_top_down.png` is its picture. No new crate or pip package was added.
 - **Milestone 3, part 2 (pushed; CI green):** the hover task in the Rust simulator (`env.rs`, `batch.rs`, `lib.rs`; the `rand` 0.10 and `rand_pcg` 0.10 crates, approved in CLAUDE.md), `configs/task_hover.yaml`, `configs/ppo.yaml`, `QuadVecEnv`, `train.py`, `evaluate.py`, and tests (`test_hover_env.py`, `test_hover_training.py`, more in `test_ppo.py`, and Rust tests). `docs/milestone-3.md` is final. Trained policies live in `runs/` (not committed).
 - **Milestone 3, part 1 (pushed; CI green):** `python/quadrace/ppo.py`, `vec_env.py`, `ppo_crosscheck.py`, `tests/test_ppo.py`, `docs/tuning-log.md`. Installed in `.venv` on 2026-11-15 with the owner's go-ahead: PyTorch 2.14.1 with CUDA 12.6 (a 2.42 GB download from `download.pytorch.org`; the driver supports CUDA 12.9, so the CUDA 13 builds would not work), TensorBoard 2.21.0, gymnasium 1.4.0 and Stable-Baselines3 2.9.2 (all approved in CLAUDE.md; the last for the cross-check only). Free disk space on C: is now about 12.5 GB. CI installs CPU PyTorch 2.14.1.
 
@@ -86,8 +95,14 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 3. **PPO versus Stable-Baselines3 is "within noise".** Only 3 seeds each, with a large spread.
 4. **Throughput on other machines.** The numbers are from one laptop (Intel i5-13450HX) with about 10 percent run-to-run noise. The "16,384 drones is slower on one thread because of the cache" explanation is a guess.
 5. **Drone parameters are still the handoff's approximate values**, not from a verified source (handoff section 13). Fine for now; the Swift values are needed for milestone 6.
+6. **The reading of "opening 1.0 m"** as the full side of the square (so `h = 0.5 m`); the handoff could also mean `h = 1.0 m`. Decides how hard the gates are; one number to change.
+7. **The racing exit test is easy at 2.0x.** All three seeds pass at once, and the 200 start-line episodes are nearly one episode (a deterministic policy from a 0.1 m start noise). Robustness to starts is better shown by the random-start numbers (185 to 193 of 200). Whether 1.0x openings are reachable is the milestone 5 question.
+8. **The live view was tested with a file sink**, not watched through a window during a real training run.
+9. **CI on the milestone 4 commits** has not run (not pushed). Pytest now takes longer (243 tests); the Windows job was 285 s before.
 
 ## Decisions and deviations
+
+- **Milestone 4 choices** (details and reasons in `docs/milestone-4.md`, "Choices worth knowing"): opening = full side; only the opening is scaled by the curriculum; progress is measured to the new target on the step a gate is passed; the crash penalty is paid for every termination (not for cut-offs); a gate event beats the ground and bounds checks in the same step; `info` gained `gates_passed` and `gate_index`; `set_state` takes `target_gates`; the evaluation start line is moved by up to 0.1 m (`--start-noise 0` is the exact start); the racing task lives in `race.rs`, not `env.rs`; two hover tests changed their expectations because the interface grew.
 
 - **Config extras.** `configs/drone.yaml` also holds gravity (9.81) and the 500 Hz / 50 Hz timing, so no physical constant lives in code (handoff rule 8). These values are already fixed by sections 6 and 7; only their location is my choice. `drag.enabled: false` is how I encoded "drag off until the robustness milestone".
 - **The viewer was pulled forward at the owner's request (2026-11-16).** After the hover exit test passed, the owner asked to watch the policy fly. `python/quadrace/viz.py` records a rollout on its own small simulator and shows it as an interactive 3D Rerun recording and as a matplotlib GIF and PNG (`python -m quadrace.viz --checkpoint <path> --rerun`; `--hardest-of 64` for a stress demo of the most tilted starts). This does **not** replace milestone 4's Rerun work (a live view of the policy during gate-racing training, and a replay) or milestone 8's videos. Details in `docs/milestone-3.md`, "Seeing it fly".
@@ -96,7 +111,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 - **PPO choices** (reasons in `docs/milestone-3.md` and `docs/tuning-log.md`): tanh is inside the networks, not on the output, and the simulator clips actions (the handoff does not decide; tanh squashing is an alternative if actions get stuck at the limits); time-limit cut-offs are bootstrapped from `final_obs` and real endings are not; the value loss is a plain MSE with weight 0.5 and no value clipping, matching Stable-Baselines3; reward normalization exists but is off by default; checkpoints load with `weights_only=True`.
 - **`docs/milestone-0.md`** is final: milestone 0 is done.
 - **Milestone 1 choices that the Rust port copied** (details and reasons in `docs/milestone-1.md`): the rotation matrix is built from a normalized quaternion even inside RK4's intermediate stages; RK4 uses the thrust after this substep's motor lag; actions outside [-1, 1] are clipped (the handoff is silent, so this is my choice and is easy to change); the thrust clamp reads `thrust_min` from the config.
-- **The milestone 2 deviation from handoff section 5 is closed.** `QuadSim(num_envs, drone_cfg, track_cfg=None, seed=0, num_threads=None)` now has `reset(seed)`, `step()` returning `(obs, reward, terminated, truncated, final_obs, info)`, `obs_dim`, `get_state` and `set_state`, as in section 5. Without a `track_cfg` it keeps the physics-only mode (`step_physics`), so the milestone 2 tests are unchanged. Only the hover task exists; the racing task is milestone 4.
+- **The milestone 2 deviation from handoff section 5 is closed.** `QuadSim(num_envs, drone_cfg, track_cfg=None, seed=0, num_threads=None)` now has `reset(seed)`, `step()` returning `(obs, reward, terminated, truncated, final_obs, info)`, `obs_dim`, `get_state` and `set_state`, as in section 5. Without a `track_cfg` it keeps the physics-only mode (`step_physics`), so the milestone 2 tests are unchanged. Hover and (since milestone 4) race tasks exist.
 - **Hover task reset choices** (handoff left them open; details in `docs/milestone-3.md`): start yaw 0; speed and body rate are a random direction times a size uniform in [0, maximum]; position uniform in the 1.5 m ball around the target, redrawn until at least 0.5 m up.
 - **Random numbers:** `rand` 0.10 and `rand_pcg` 0.10 (`Pcg64Mcg`), one generator per environment, seeded from the batch seed and the environment's index, tested to give identical results for 1, 2, 8 and default threads including the random resets.
 - **Other milestone 2 choices** (reasons in `docs/milestone-2.md`): the drone config is passed as a Python dict (no YAML crate in Rust; the Rust tests and the benchmark carry a labelled literal copy of the numbers); allocation uses a closed form that relies on the mixing-matrix rows being at right angles; each batch owns its own thread pool; the crate's minimum Rust version is now 1.86 (criterion 0.8 needs it) and it builds as both `cdylib` and `rlib`.
@@ -104,7 +119,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 
 ## Next
 
-When you say go, milestone 4 is gates: `track.rs` (gates, the crossing test with unit tests), the 43-value racing observation, the reward (progress, gate bonus, rate and action penalties, crash), episode ends and random-gate resets, the figure-8 track, a Rerun replay and a live view of the current policy, and monitoring metrics; exit test: on the figure-8 with 2.0x gate openings, the drone passes 3 gates in a row in 90% of episodes. Rerun and matplotlib are already installed (the hover viewer in `viz.py` is a starting point for the Rerun replay and the live view). New physics or interface changes go into `ref_sim.py`/the parity tests first. I have not started it. Read handoff sections 5 and 8 first.
+When you say go, milestone 5 is the full lap on the figure-8: a curriculum of gate openings from 2.0x to 1.5x to 1.0x (advance when 90% of evaluation episodes complete a lap), tuning, and 3 seeds; exit test: at least 95% lap completion with nominal physics at 1.0x. What it will need: a way to change the opening scale during or between runs (today it is a config value, and the policy trained at 2.0x can be fine-tuned from its checkpoint), and the lap evaluation (`evaluate_race` already reports laps and lap times). Milestone 5 has no natural end to tuning: after 10 full runs without meeting the exit test, stop and report; 1.5x openings is the stated fallback. I have not started it. Read handoff sections 8 and 9 first. Pushing the commits and checking CI comes first.
 
 ## Parked ideas (not to be worked on)
 
@@ -113,3 +128,5 @@ When you say go, milestone 4 is gates: `track.rs` (gates, the crossing test with
 ## Open questions
 
 - Should the clipping of actions outside [-1, 1] stay as it is? (Handoff is silent; I chose clipping.)
+- Is "opening 1.0 m" the full side of the square (my reading, `h = 0.5 m`) or half of it?
+- Is the evaluation's 0.1 m start noise acceptable, or should the exit test use the exact start line (one episode repeated)?

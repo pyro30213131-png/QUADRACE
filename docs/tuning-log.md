@@ -41,3 +41,16 @@ Settings used for the hover runs that pass the exit test (`docs/milestone-3.md`)
 Not changed, but considered: a larger distance weight (0.05 per metre is small next to the smoothness penalties, which is why precision came slowly). It was not needed, so the handoff's value stays.
 
 No reward term, PPO setting or controller gain has been changed from the handoff's values.
+
+## 2026-11-17: racing training (milestone 4)
+
+Settings used for the racing runs that pass the exit test (`docs/milestone-4.md`): **all the handoff's starting values, unchanged.**
+
+- PPO (`configs/ppo.yaml`): the same as for hover (2,048 environments, rollout 64, 8 minibatches, 5 epochs, gamma 0.99, GAE lambda 0.95, clip 0.2, learning rate 3e-4 decaying to zero, entropy bonus 0.001, gradient clip 1.0, separate 2 x 256 tanh actor and critic, initial log std -0.5, observation normalization on).
+- Racing task (`configs/track_fig8.yaml`): reward weights progress 1.0 per metre, gate bonus 2.5, body rate 0.0002, action change 0.002, crash 5.0; the reset ranges, episode ends and 2.0x openings of handoff section 8.
+
+| Change | Before | After | Reason and result |
+| --- | --- | --- | --- |
+| Training budget (`--total-timesteps`) | 10,000,000 (76 updates, the `ppo.yaml` default) | 19,922,944 (152 updates, run with `--total-timesteps 20000000`) | Chosen before the first race run, as twice the hover default, not after looking at a failure. All three seeds (1, 2, 3) pass the exit test (200 of 200 from the start line; 185 to 193 of 200 from random starts). An earlier trial with the default seed and the same settings gave 200 of 200 too. |
+
+Nothing else was changed from the handoff's values: no reward term, PPO setting or hyperparameter. Reward term shares at the end of training (per step, seed 1): progress +0.25, gate bonus +0.12, rate penalty -0.004, action penalty -0.002, crash about 0 (4% of episodes end in a frame hit).
