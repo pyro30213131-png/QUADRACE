@@ -62,6 +62,11 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=None)
     parser.add_argument("--ent-coef", type=float, default=None)
     parser.add_argument("--save-every", type=int, default=None, help="checkpoint every this many updates")
+    parser.add_argument("--live-view", action="store_true",
+                        help="race only: open a Rerun viewer and stream the current policy flying, now and then")
+    parser.add_argument("--live-view-file", type=Path, default=None,
+                        help="race only: like --live-view, but write a .rrd recording instead of opening a window")
+    parser.add_argument("--live-view-every", type=float, default=15.0, help="seconds of wall-clock time between drawings")
     args = parser.parse_args()
 
     cfg = load_yaml(args.config)
@@ -94,9 +99,20 @@ def main() -> None:
     (run_dir / "task.yaml").write_text(yaml.safe_dump(track_cfg, sort_keys=False), encoding="utf-8")
     (run_dir / "drone.yaml").write_text(yaml.safe_dump(drone_cfg, sort_keys=False), encoding="utf-8")
 
+    # The live view flies the current policy on its own small simulator, never on the training environments.
+    live = None
+    if args.live_view or args.live_view_file:
+        if track_cfg["task"] != "race":
+            raise SystemExit("--live-view is for the race task")
+        from quadrace.race_viz import LiveView  # imported here: it needs rerun, which training itself does not
+
+        live = LiveView(drone_cfg, track_cfg, sink=args.live_view_file or "spawn", every_seconds=args.live_view_every)
+
     start = time.time()
-    result = ppo.train(env, config, run_dir=run_dir, verbose=True, monitor=monitor)
+    result = ppo.train(env, config, run_dir=run_dir, verbose=True, monitor=monitor, on_update=live)
     seconds = time.time() - start
+    if live is not None:
+        live.close()
 
     last = result.history[-1]
     summary = {

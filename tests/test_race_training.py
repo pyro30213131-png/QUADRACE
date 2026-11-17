@@ -296,6 +296,22 @@ def test_the_hooks_do_not_change_what_is_learned(drone_cfg: dict, track_cfg: dic
         assert a["policy_loss"] == b["policy_loss"] and a["value_loss"] == b["value_loss"]
 
 
+def test_the_training_script_can_stream_a_live_view_to_a_file_and_refuses_it_for_hover(tmp_path: Path, monkeypatch) -> None:
+    live = tmp_path / "live.rrd"
+    argv = [
+        "train", "--task", str(REPO_ROOT / "configs" / "track_fig8.yaml"), "--run-name", "live",
+        "--runs-dir", str(tmp_path), "--num-envs", "16", "--total-timesteps", str(16 * 64 * 2), "--device", "cpu",
+        "--live-view-file", str(live), "--live-view-every", "3600",
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    train_main()
+    assert live.is_file() and live.stat().st_size > 10_000  # one drawing, in the first update
+    hover = [a if a != str(REPO_ROOT / "configs" / "track_fig8.yaml") else str(REPO_ROOT / "configs" / "task_hover.yaml") for a in argv]
+    monkeypatch.setattr("sys.argv", hover)
+    with pytest.raises(SystemExit, match="race task"):
+        train_main()
+
+
 def test_the_training_script_runs_on_the_race_task_and_saves_what_a_run_needs(tmp_path: Path, monkeypatch) -> None:
     argv = [
         "train", "--task", str(REPO_ROOT / "configs" / "track_fig8.yaml"), "--run-name", "tiny",
