@@ -11,7 +11,7 @@
 //!     Rust slices, calls the plain Rust code, and turns a Rust error into a Python exception.
 //!     Nothing above it knows about Python, so `cargo test` and the benchmark run without it.
 //!
-//! Observations, rewards and gates (handoff sections 5 and 8) arrive in later milestones.
+//! `track` holds the gates and the crossing test, `race` the gate-racing task.
 
 pub mod batch;
 pub mod controller;
@@ -20,6 +20,7 @@ pub mod env;
 pub mod math;
 pub mod motors;
 pub mod params;
+pub mod race;
 pub mod track;
 
 use numpy::ndarray::{Array1, ArrayView1};
@@ -47,16 +48,18 @@ fn add_views(a: ArrayView1<'_, f64>, b: ArrayView1<'_, f64>) -> Result<Array1<f6
 mod _quadsim {
     use crate::batch::{Batch, StepBuffers};
     use crate::dynamics::STATE_SIZE;
-    use crate::env::{HOVER_REWARD_TERM_NAMES, HoverConfig, NUM_REWARD_TERMS};
-    use crate::math::Vec3;
+    use crate::env::{HOVER_REWARD_TERM_NAMES, HoverConfig, NUM_REWARD_TERMS, Task};
+    use crate::math::{Quat, Vec3};
     use crate::params::DroneParams;
+    use crate::race::{RaceConfig, StartMode};
+    use crate::track::{Gate, Track};
     use numpy::{
         IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
         PyUntypedArrayMethods,
     };
     use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
     use pyo3::prelude::*;
-    use pyo3::types::{PyDict, PyTuple};
+    use pyo3::types::{PyDict, PyList, PyTuple};
     use std::borrow::Cow;
 
     /// Add two 1-D float64 NumPy arrays and return a new float64 array.
@@ -170,9 +173,8 @@ mod _quadsim {
         })
     }
 
-    /// Build the hover task's settings from the nested dict, using the keys of
-    /// `configs/task_hover.yaml`. Only `task: hover` exists so far; the racing task is milestone 4.
-    fn hover_from_dict(dict: &Bound<'_, PyDict>) -> PyResult<HoverConfig> {
+    /// Build the task from a track config dict: the `task` field says `hover` or `race`.
+    fn task_from_dict(dict: &Bound<'_, PyDict>) -> PyResult<Task> {
         let cfg = Cfg {
             dict,
             label: "track_cfg",
@@ -181,11 +183,140 @@ mod _quadsim {
             .top("task")?
             .extract()
             .map_err(|_| PyTypeError::new_err("track_cfg: 'task' must be a string"))?;
-        if task != "hover" {
-            return Err(PyValueError::new_err(format!(
-                "track_cfg: task '{task}' is not available yet (only 'hover'; racing arrives in milestone 4)"
-            )));
+        match task.as_str() {
+            "hover" => Ok(Task::Hover(hover_from_dict(dict)?)),
+            "race" => Ok(Task::Race(race_from_dict(dict)?)),
+            other => Err(PyValueError::new_err(format!(
+                "track_cfg: task '{other}' is unknown (expected 'hover' or 'race')"
+            ))),
         }
+    }
+
+    /// One field of gate number `index` in the `gates` list.
+    fn gate_field<'py>(
+        gate: &Bound<'py, PyDict>,
+        index: usize,
+        key: &str,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        gate.get_item(key)?.ok_or_else(|| {
+            PyKeyError::new_err(format!("track_cfg: gates[{index}] is missing '{key}'"))
+        })
+    }
+
+    /// Build the racing task's settings from the nested dict, using the keys of
+    /// `configs/track_fig8.yaml`: settings sections plus a `gates` list, each gate with
+    /// `position` (3 numbers), `orientation` (a quaternion `w x y z`, gate frame to world),
+    /// `opening` and `frame_width`.
+    fn race_from_dict(dict: &Bound<'_, PyDict>) -> PyResult<RaceConfig> {
+        let cfg = Cfg {
+            dict,
+            label: "track_cfg",
+        };
+        let top_f64 = |key: &str| -> PyResult<f64> {
+            cfg.top(key)?
+                .extract::<f64>()
+                .map_err(|_| PyTypeError::new_err(format!("track_cfg: '{key}' must be a number")))
+        };
+
+        let gate_list = cfg
+            .top("gates")?
+            .cast_into::<PyList>()
+            .map_err(|_| PyTypeError::new_err("track_cfg: 'gates' must be a list"))?;
+        let mut gates = Vec::with_capacity(gate_list.len());
+        for (i, item) in gate_list.iter().enumerate() {
+            let gate = item.cast_into::<PyDict>().map_err(|_| {
+                PyTypeError::new_err(format!("track_cfg: gates[{i}] must be a dict"))
+            })?;
+            let position = gate_field(&gate, i, "position")?
+                .extract::<[f64; 3]>()
+                .map_err(|_| {
+                    PyTypeError::new_err(format!(
+                        "track_cfg: gates[{i}].position must be a list of 3 numbers"
+                    ))
+                })?;
+            let orientation = gate_field(&gate, i, "orientation")?
+                .extract::<[f64; 4]>()
+                .map_err(|_| {
+                    PyTypeError::new_err(format!(
+                        "track_cfg: gates[{i}].orientation must be a list of 4 numbers (w x y z)"
+                    ))
+                })?;
+            let opening = gate_field(&gate, i, "opening")?
+                .extract::<f64>()
+                .map_err(|_| {
+                    PyTypeError::new_err(format!("track_cfg: gates[{i}].opening must be a number"))
+                })?;
+            let frame_width = gate_field(&gate, i, "frame_width")?
+                .extract::<f64>()
+                .map_err(|_| {
+                    PyTypeError::new_err(format!(
+                        "track_cfg: gates[{i}].frame_width must be a number"
+                    ))
+                })?;
+            gates.push(Gate::new(
+                Vec3::from_array(position),
+                Quat::new(
+                    orientation[0],
+                    orientation[1],
+                    orientation[2],
+                    orientation[3],
+                ),
+                opening,
+                frame_width,
+            ));
+        }
+        let track = Track::new(gates, top_f64("opening_scale")?, top_f64("drone_radius")?)
+            .map_err(PyValueError::new_err)?;
+
+        let start_name: String = cfg
+            .field("reset", "start")?
+            .extract()
+            .map_err(|_| PyTypeError::new_err("track_cfg: 'reset.start' must be a string"))?;
+        let start = match start_name.as_str() {
+            "random_gate" => StartMode::RandomGate,
+            "start_line" => StartMode::StartLine,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "track_cfg: reset.start '{other}' is unknown (expected 'random_gate' or 'start_line')"
+                )));
+            }
+        };
+
+        Ok(RaceConfig {
+            track,
+            max_seconds: cfg.f64("episode", "max_seconds")?,
+            no_gate_seconds: cfg.f64("episode", "no_gate_seconds")?,
+            min_altitude: cfg.f64("termination", "min_altitude")?,
+            max_altitude: cfg.f64("termination", "max_altitude")?,
+            bounds_margin: cfg.f64("termination", "bounds_margin")?,
+            start,
+            start_min_fraction: cfg.f64("reset", "min_fraction")?,
+            start_max_fraction: cfg.f64("reset", "max_fraction")?,
+            stacked_gate_distance: cfg.f64("reset", "stacked_gate_distance")?,
+            stacked_beyond_min: cfg.f64("reset", "stacked_beyond_min")?,
+            stacked_beyond_max: cfg.f64("reset", "stacked_beyond_max")?,
+            start_position_noise: cfg.f64("reset", "position_noise")?,
+            start_yaw_noise: cfg.f64("reset", "yaw_noise")?,
+            start_max_tilt: cfg.f64("reset", "max_tilt")?,
+            start_max_speed: cfg.f64("reset", "max_speed")?,
+            start_min_altitude: cfg.f64("reset", "min_altitude")?,
+            line_distance: cfg.f64("reset", "start_line_distance")?,
+            line_position_noise: cfg.f64("reset", "start_line_noise")?,
+            weight_progress: cfg.f64("reward", "progress")?,
+            weight_gate: cfg.f64("reward", "gate")?,
+            weight_body_rate: cfg.f64("reward", "body_rate")?,
+            weight_action_change: cfg.f64("reward", "action_change")?,
+            crash_penalty: cfg.f64("reward", "crash")?,
+        })
+    }
+
+    /// Build the hover task's settings from the nested dict, using the keys of
+    /// `configs/task_hover.yaml`.
+    fn hover_from_dict(dict: &Bound<'_, PyDict>) -> PyResult<HoverConfig> {
+        let cfg = Cfg {
+            dict,
+            label: "track_cfg",
+        };
         let target_w = cfg
             .top("target")?
             .extract::<[f64; 3]>()
@@ -252,12 +383,11 @@ mod _quadsim {
     /// A batch of `num_envs` drones stepped together.
     ///
     /// `drone_cfg` is the dict from `yaml.safe_load` of `configs/drone.yaml`. `track_cfg` is the
-    /// dict from `yaml.safe_load` of a task file such as `configs/task_hover.yaml`; with it the
-    /// batch is an environment (`reset`, `step`, `obs_dim`); without it, only physics is
-    /// available (`step_physics`). `seed` seeds one random generator per drone, so the same seed
-    /// always gives the same episodes, whatever `num_threads` is.
-    ///
-    /// Only the hover task exists so far (milestone 3); the racing task arrives in milestone 4.
+    /// dict from `yaml.safe_load` of a task file, `configs/task_hover.yaml` (`task: hover`) or
+    /// `configs/track_fig8.yaml` (`task: race`); with it the batch is an environment (`reset`,
+    /// `step`, `obs_dim`); without it, only physics is available (`step_physics`). `seed` seeds
+    /// one random generator per drone, so the same seed always gives the same episodes, whatever
+    /// `num_threads` is.
     #[pyclass]
     struct QuadSim {
         batch: Batch,
@@ -279,7 +409,7 @@ mod _quadsim {
             let params = params_from_dict(drone_cfg)?;
             let batch = match track_cfg {
                 Some(track_dict) => {
-                    let task = hover_from_dict(track_dict)?;
+                    let task = task_from_dict(track_dict)?;
                     Batch::with_task(num_envs, params, task, seed, num_threads)
                 }
                 None => Batch::new(num_envs, params, num_threads),
@@ -298,22 +428,34 @@ mod _quadsim {
             self.batch.num_threads()
         }
 
-        /// Length of one observation (22 for the hover task), or `None` if built without a task.
+        /// Length of one observation (22 for hover, 43 for race), or `None` if built without a task.
         #[getter]
         fn obs_dim(&self) -> Option<usize> {
             self.batch.obs_dim()
         }
 
-        /// The task name (`"hover"`), or `None` if built without a task.
+        /// The task name (`"hover"` or `"race"`), or `None` if built without a task.
         #[getter]
         fn task(&self) -> Option<&'static str> {
-            self.batch.has_task().then_some("hover")
+            self.batch.task().map(Task::name)
+        }
+
+        /// The number of gates of a race task, or `None` for hover or physics only.
+        #[getter]
+        fn num_gates(&self) -> Option<usize> {
+            match self.batch.task() {
+                Some(Task::Race(race)) => Some(race.track.len()),
+                _ => None,
+            }
         }
 
         /// Names of the reward terms reported in `info["reward_terms"]`, in column order.
         #[getter]
         fn reward_term_names(&self) -> Vec<&'static str> {
-            HOVER_REWARD_TERM_NAMES.to_vec()
+            match self.batch.task() {
+                Some(task) => task.reward_term_names().to_vec(),
+                None => HOVER_REWARD_TERM_NAMES.to_vec(),
+            }
         }
 
         /// Start a new episode in every drone and return the first observations, a float32 array
@@ -349,9 +491,16 @@ mod _quadsim {
         /// - `reward` `[N]` float32, `terminated` and `truncated` `[N]` bool.
         /// - `final_obs` `[N, obs_dim]` float32: the last observation of the episode that just
         ///   ended (only meaningful for drones where `terminated | truncated`).
-        /// - `info`: a dict with `reward_terms` `[N, 5]` float32 (progress, distance penalty, rate
-        ///   penalty, action penalty, crash; they add up to `reward`) and `termination_cause`
-        ///   `[N]` uint8 (0 none, 3 altitude below the minimum, 4 too far from the target, 6 time limit).
+        /// - `info`: a dict with
+        ///   - `reward_terms` `[N, 5]` float32, which add up to `reward`: for hover progress,
+        ///     distance penalty, rate penalty, action penalty, crash; for race progress, gate
+        ///     bonus, rate penalty, action penalty, crash (`reward_term_names` has the names);
+        ///   - `termination_cause` `[N]` uint8: 0 none, 1 frame hit, 2 missed gate, 3 altitude
+        ///     below the minimum, 4 out of bounds (hover: too far from the target), 5 no gate
+        ///     passed for too long, 6 time limit (1 to 4 set `terminated`, 5 and 6 `truncated`);
+        ///   - `gates_passed` `[N]` uint8: gates passed during this step (race; zeros for hover);
+        ///   - `gate_index` `[N]` uint8: race only. For a frame hit or a missed gate, the gate
+        ///     involved; otherwise the target gate when the step ended (before any reset).
         ///
         /// Raises `ValueError` for the wrong shape or a NaN action and `TypeError` for the wrong
         /// dtype. The GIL is released while stepping.
@@ -372,11 +521,14 @@ mod _quadsim {
             let terminated = PyArray1::<bool>::zeros(py, n, false);
             let truncated = PyArray1::<bool>::zeros(py, n, false);
             let cause = PyArray1::<u8>::zeros(py, n, false);
+            let gates_passed = PyArray1::<u8>::zeros(py, n, false);
+            let gate_index = PyArray1::<u8>::zeros(py, n, false);
             {
                 let (mut w_obs, mut w_final) = (obs.readwrite(), final_obs.readwrite());
                 let (mut w_terms, mut w_reward) = (terms.readwrite(), reward.readwrite());
                 let (mut w_term, mut w_trunc) = (terminated.readwrite(), truncated.readwrite());
                 let mut w_cause = cause.readwrite();
+                let (mut w_passed, mut w_gate) = (gates_passed.readwrite(), gate_index.readwrite());
                 let mut buffers = StepBuffers {
                     obs: w_obs.as_slice_mut().map_err(not_contiguous_error)?,
                     final_obs: w_final.as_slice_mut().map_err(not_contiguous_error)?,
@@ -385,6 +537,8 @@ mod _quadsim {
                     terminated: w_term.as_slice_mut().map_err(not_contiguous_error)?,
                     truncated: w_trunc.as_slice_mut().map_err(not_contiguous_error)?,
                     cause: w_cause.as_slice_mut().map_err(not_contiguous_error)?,
+                    gates_passed: w_passed.as_slice_mut().map_err(not_contiguous_error)?,
+                    gate_index: w_gate.as_slice_mut().map_err(not_contiguous_error)?,
                 };
                 let batch = &mut self.batch;
                 py.detach(|| batch.step_task(actions_slice, &mut buffers))
@@ -395,6 +549,8 @@ mod _quadsim {
             let info = PyDict::new(py);
             info.set_item("reward_terms", terms)?;
             info.set_item("termination_cause", cause)?;
+            info.set_item("gates_passed", gates_passed)?;
+            info.set_item("gate_index", gate_index)?;
             PyTuple::new(
                 py,
                 [
@@ -443,9 +599,31 @@ mod _quadsim {
         }
 
         /// Replace every drone's state from a float64 array of shape `[num_envs, 17]` (same layout
-        /// as `get_state`). Raises `ValueError`, changing nothing, if any state has a NaN or a
-        /// quaternion that is not unit length.
-        fn set_state(&mut self, states: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+        /// as `get_state`), and restart the episode counters from it. Raises `ValueError`,
+        /// changing nothing, if any state has a NaN or a quaternion that is not unit length.
+        ///
+        /// For a race task, `target_gates` (an int64 array of `num_envs` gate indices) says which
+        /// gate each drone must fly through next; the default is gate 0 for all.
+        #[pyo3(signature = (states, target_gates=None))]
+        fn set_state(
+            &mut self,
+            states: PyReadonlyArray2<'_, f64>,
+            target_gates: Option<PyReadonlyArray1<'_, i64>>,
+        ) -> PyResult<()> {
+            let targets: Option<Vec<u8>> = match &target_gates {
+                None => None,
+                Some(array) => {
+                    let mut converted = Vec::with_capacity(array.len());
+                    for &gate in array.as_array().iter() {
+                        converted.push(u8::try_from(gate).map_err(|_| {
+                            PyValueError::new_err(format!(
+                                "target_gates must be gate indices from 0 to 255, got {gate}"
+                            ))
+                        })?);
+                    }
+                    Some(converted)
+                }
+            };
             let expected = [self.batch.num_envs(), STATE_SIZE];
             if states.shape() != expected {
                 return Err(PyValueError::new_err(format!(
@@ -462,7 +640,9 @@ mod _quadsim {
                     &copied
                 }
             };
-            self.batch.set_states(flat).map_err(PyValueError::new_err)
+            self.batch
+                .set_states_with_targets(flat, targets.as_deref())
+                .map_err(PyValueError::new_err)
         }
     }
 }

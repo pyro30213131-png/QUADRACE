@@ -1,9 +1,10 @@
 //! One environment: one drone's physics state, plus the bookkeeping of the task it is flying.
 //!
-//! The task so far is **hover** (handoff section 8, "Hover task"): fly to a target point and stay
-//! there. This file holds its observation, reward, episode ends and random resets. The gate-racing
-//! task (milestone 4) will be added here too. Keeping everything one environment needs in one
-//! struct is what lets `batch.rs` step many of them side by side.
+//! There are two tasks. **Hover** (handoff section 8, "Hover task") is fly to a target point and
+//! stay there; its observation, reward, episode ends and random resets are in this file. **Race**
+//! (gate racing, milestone 4) lives in `race.rs`, which adds its methods to the same `Env`.
+//! Keeping everything one environment needs in one struct is what lets `batch.rs` step many of
+//! them side by side.
 //!
 //! Each environment owns its own seeded random generator, and nothing else is shared, so the
 //! result of a run does not depend on how many threads step the batch.
@@ -19,13 +20,17 @@ use rand_pcg::Pcg64Mcg;
 use crate::dynamics::{State, policy_step};
 use crate::math::{Quat, Vec3};
 use crate::params::DroneParams;
+use crate::race::{RACE_OBS_DIM, RaceConfig};
 
 /// Number of values in the hover observation (handoff section 8).
 pub const HOVER_OBS_DIM: usize = 22;
-/// Number of reward terms reported per step: progress, distance penalty, rate penalty, action
-/// penalty, crash.
+/// The longest observation of any task. Each environment keeps its observations in arrays of this
+/// size (no heap allocation while stepping); a task uses the first `obs_dim` values.
+pub const MAX_OBS_DIM: usize = RACE_OBS_DIM;
+/// Number of reward terms reported per step. Hover: progress, distance penalty, rate penalty,
+/// action penalty, crash. Race: progress, gate bonus, rate penalty, action penalty, crash.
 pub const NUM_REWARD_TERMS: usize = 5;
-/// Names of those terms, in order.
+/// Names of the hover terms, in order.
 pub const HOVER_REWARD_TERM_NAMES: [&str; NUM_REWARD_TERMS] = [
     "progress",
     "distance_penalty",
@@ -34,11 +39,55 @@ pub const HOVER_REWARD_TERM_NAMES: [&str; NUM_REWARD_TERMS] = [
     "crash",
 ];
 
-// Termination-cause codes (handoff section 8). Hover uses only these three.
+// Termination-cause codes (handoff section 8). Hover uses only 3, 4 and 6; race uses them all.
 pub const CAUSE_NONE: u8 = 0;
+pub const CAUSE_FRAME_HIT: u8 = 1; // race: the drone hit a gate frame
+pub const CAUSE_MISSED_GATE: u8 = 2; // race: the drone flew past the target gate's opening and frame
 pub const CAUSE_ALTITUDE: u8 = 3; // altitude below the minimum: the drone hit the ground
-pub const CAUSE_OUT_OF_BOUNDS: u8 = 4; // too far from the target
-pub const CAUSE_TIME_LIMIT: u8 = 6; // the time limit ran out
+pub const CAUSE_OUT_OF_BOUNDS: u8 = 4; // hover: too far from the target; race: off the track or too high
+pub const CAUSE_NO_GATE: u8 = 5; // race: no gate passed for too long (truncation)
+pub const CAUSE_TIME_LIMIT: u8 = 6; // the time limit ran out (truncation)
+
+/// The task a batch of environments flies, with its settings.
+#[derive(Clone, Debug)]
+pub enum Task {
+    Hover(HoverConfig),
+    Race(RaceConfig),
+}
+
+impl Task {
+    /// The name used in the config's `task` field.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Task::Hover(_) => "hover",
+            Task::Race(_) => "race",
+        }
+    }
+
+    /// Length of one observation.
+    pub fn obs_dim(&self) -> usize {
+        match self {
+            Task::Hover(_) => HOVER_OBS_DIM,
+            Task::Race(_) => RACE_OBS_DIM,
+        }
+    }
+
+    /// Names of the five reward terms, in the order of `info["reward_terms"]`.
+    pub fn reward_term_names(&self) -> [&'static str; NUM_REWARD_TERMS] {
+        match self {
+            Task::Hover(_) => HOVER_REWARD_TERM_NAMES,
+            Task::Race(_) => crate::race::RACE_REWARD_TERM_NAMES,
+        }
+    }
+
+    /// Check the settings make sense (a bad config fails with a message instead of misbehaving).
+    pub fn validate(&self, params: &DroneParams) -> Result<(), String> {
+        match self {
+            Task::Hover(hover) => hover.validate(params),
+            Task::Race(race) => race.validate(params),
+        }
+    }
+}
 
 /// The hover task's settings, read from `configs/task_hover.yaml`.
 #[derive(Clone, Debug)]
@@ -121,11 +170,17 @@ pub struct StepOut {
     pub terminated: bool,
     pub truncated: bool,
     pub cause: u8,
-    /// What the agent sees next. If the episode just ended this is already the first
-    /// observation of the next episode.
-    pub obs: [f32; HOVER_OBS_DIM],
+    /// Race only (zero in hover): how many gates the drone passed during this step.
+    pub gates_passed: u8,
+    /// Race only (zero in hover): the gate this step's ending involves. For a frame hit or a
+    /// missed gate it is the gate that was hit or missed; otherwise it is the target gate when the
+    /// step ended (before any reset). Lets the monitor count crashes by gate.
+    pub gate_index: u8,
+    /// What the agent sees next, in the first `obs_dim` values. If the episode just ended this is
+    /// already the first observation of the next episode.
+    pub obs: [f32; MAX_OBS_DIM],
     /// The last observation of the episode that just ended (equal to `obs` if none ended).
-    pub final_obs: [f32; HOVER_OBS_DIM],
+    pub final_obs: [f32; MAX_OBS_DIM],
 }
 
 impl StepOut {
@@ -136,8 +191,10 @@ impl StepOut {
             terminated: false,
             truncated: false,
             cause: CAUSE_NONE,
-            obs: [0.0; HOVER_OBS_DIM],
-            final_obs: [0.0; HOVER_OBS_DIM],
+            gates_passed: 0,
+            gate_index: 0,
+            obs: [0.0; MAX_OBS_DIM],
+            final_obs: [0.0; MAX_OBS_DIM],
         }
     }
 }
@@ -146,10 +203,12 @@ impl StepOut {
 #[derive(Clone, Debug)]
 pub struct Env {
     pub state: State,
-    rng: Pcg64Mcg,
-    prev_action: [f64; 4], // the action applied on the previous step (zeros at a reset)
-    steps: u32,            // policy steps taken in this episode
-    prev_distance: f64,    // distance to the target before the latest step
+    pub(crate) rng: Pcg64Mcg,
+    pub(crate) prev_action: [f64; 4], // the action applied on the previous step (zeros at a reset)
+    pub(crate) steps: u32,            // policy steps taken in this episode
+    prev_distance: f64,               // hover: distance to the target before the latest step
+    pub(crate) target_gate: usize,    // race: the gate to fly through next
+    pub(crate) steps_since_gate: u32, // race: policy steps since the last gate was passed
     pub out: StepOut,
 }
 
@@ -171,7 +230,37 @@ impl Env {
             prev_action: [0.0; 4],
             steps: 0,
             prev_distance: 0.0,
+            target_gate: 0,
+            steps_since_gate: 0,
             out: StepOut::zeroed(),
+        }
+    }
+
+    /// Start a new episode of `task` from a random state, and write its first observation into
+    /// `out.obs`.
+    pub fn reset_task(&mut self, params: &DroneParams, task: &Task) {
+        match task {
+            Task::Hover(hover) => self.reset_hover(params, hover),
+            Task::Race(race) => self.reset_race(params, race),
+        }
+    }
+
+    /// Advance one 50 Hz policy step of `task` and record everything in `out`.
+    pub fn step_task(&mut self, params: &DroneParams, task: &Task, action: [f64; 4]) {
+        match task {
+            Task::Hover(hover) => self.step_hover(params, hover, action),
+            Task::Race(race) => self.step_race(params, race, action),
+        }
+    }
+
+    /// Replace the state and start the episode bookkeeping from it, for whatever `task` is
+    /// (`None` for physics only). `target_gate` is where a race episode continues from; hover
+    /// ignores it.
+    pub fn set_state_for_task(&mut self, state: State, task: Option<&Task>, target_gate: usize) {
+        match task {
+            Some(Task::Race(_)) => self.set_race_state(state, target_gate),
+            Some(Task::Hover(hover)) => self.set_state(state, Some(hover)),
+            None => self.set_state(state, None),
         }
     }
 
@@ -246,7 +335,8 @@ impl Env {
             thrust,
         };
         self.begin_episode(Some(task));
-        self.out.obs = hover_observation(&self.state, task.target_w, &self.prev_action);
+        let obs = hover_observation(&self.state, task.target_w, &self.prev_action);
+        self.out.obs[..HOVER_OBS_DIM].copy_from_slice(&obs);
     }
 
     /// Advance one 50 Hz policy step of the hover task and record everything in `out`.
@@ -305,8 +395,10 @@ impl Env {
         self.out.terminated = terminated;
         self.out.truncated = truncated;
         self.out.cause = cause;
-        self.out.obs = obs;
-        self.out.final_obs = obs;
+        self.out.gates_passed = 0; // no gates in hover
+        self.out.gate_index = 0;
+        self.out.obs[..HOVER_OBS_DIM].copy_from_slice(&obs);
+        self.out.final_obs[..HOVER_OBS_DIM].copy_from_slice(&obs);
 
         if terminated || truncated {
             self.reset_hover(params, task); // overwrites out.obs with the next episode's first observation
@@ -315,7 +407,7 @@ impl Env {
 }
 
 /// A random point uniformly inside a ball of the given radius (rejection sampling in a cube).
-fn uniform_in_ball(rng: &mut Pcg64Mcg, radius: f64) -> Vec3 {
+pub(crate) fn uniform_in_ball(rng: &mut Pcg64Mcg, radius: f64) -> Vec3 {
     loop {
         let v = Vec3::new(
             rng.random_range(-1.0..1.0),
@@ -535,8 +627,8 @@ mod tests {
         let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 9);
         env.reset_hover(&params, &task);
         assert_eq!(
-            env.out.obs,
-            hover_observation(&env.state, task.target_w, &[0.0; 4])
+            &env.out.obs[..HOVER_OBS_DIM],
+            &hover_observation(&env.state, task.target_w, &[0.0; 4])[..]
         );
     }
 
@@ -704,7 +796,7 @@ mod tests {
         assert!((env.state.pos_w - task.target_w).norm() <= task.start_max_offset + 1e-12);
         // final_obs is the last observation of the ended episode: far from the target, with the
         // action that was just taken as the previous action.
-        let target_distance = |obs: &[f32; HOVER_OBS_DIM]| {
+        let target_distance = |obs: &[f32]| {
             (f64::from(obs[15]).powi(2) + f64::from(obs[16]).powi(2) + f64::from(obs[17]).powi(2))
                 .sqrt()
         };

@@ -5,12 +5,12 @@
 //! action, so which thread runs it does not matter. `step_sequential` does the same work on the
 //! calling thread, and the tests check that the two agree bit for bit.
 //!
-//! A batch can be built with or without a task (the hover task so far). Without one it only does
+//! A batch can be built with or without a task (hover or race). Without one it only does
 //! physics (`step`). With one, `reset_task` and `step_task` also give observations, rewards and
 //! episode ends, and finished environments restart by themselves.
 
 use crate::dynamics::{STATE_SIZE, State};
-use crate::env::{Env, HOVER_OBS_DIM, HoverConfig, NUM_REWARD_TERMS, env_seed};
+use crate::env::{Env, NUM_REWARD_TERMS, Task, env_seed};
 use crate::params::DroneParams;
 use rayon::prelude::*;
 use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -18,7 +18,7 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 /// `num_envs` independent drones that share one set of drone parameters (and one task).
 pub struct Batch {
     params: DroneParams,
-    task: Option<HoverConfig>,
+    task: Option<Task>,
     envs: Vec<Env>,
     pool: ThreadPool,
 }
@@ -34,6 +34,8 @@ pub struct StepBuffers<'a> {
     pub final_obs: &'a mut [f32],
     pub reward_terms: &'a mut [f32],
     pub cause: &'a mut [u8],
+    pub gates_passed: &'a mut [u8],
+    pub gate_index: &'a mut [u8],
 }
 
 /// One action as the f64 values the physics uses. `a` must hold at least 4 values.
@@ -60,12 +62,12 @@ impl Batch {
         Batch::build(num_envs, params, None, 0, num_threads)
     }
 
-    /// Like `new`, but the drones fly the hover `task`, and each has its own random generator
-    /// seeded from `seed` and its index. Call `reset_task` before the first `step_task`.
+    /// Like `new`, but the drones fly `task` (hover or race), and each has its own random
+    /// generator seeded from `seed` and its index. Call `reset_task` before the first `step_task`.
     pub fn with_task(
         num_envs: usize,
         params: DroneParams,
-        task: HoverConfig,
+        task: Task,
         seed: u64,
         num_threads: Option<usize>,
     ) -> Result<Batch, String> {
@@ -76,7 +78,7 @@ impl Batch {
     fn build(
         num_envs: usize,
         params: DroneParams,
-        task: Option<HoverConfig>,
+        task: Option<Task>,
         seed: u64,
         num_threads: Option<usize>,
     ) -> Result<Batch, String> {
@@ -99,7 +101,7 @@ impl Batch {
         let envs = (0..num_envs)
             .map(|i| {
                 let mut env = Env::new(start, env_seed(seed, i));
-                env.set_state(start, task.as_ref());
+                env.set_state_for_task(start, task.as_ref(), 0);
                 env
             })
             .collect();
@@ -117,7 +119,12 @@ impl Batch {
 
     /// Length of one observation, or `None` for a physics-only batch.
     pub fn obs_dim(&self) -> Option<usize> {
-        self.task.as_ref().map(|_| HOVER_OBS_DIM)
+        self.task.as_ref().map(Task::obs_dim)
+    }
+
+    /// The task this batch flies, or `None` for a physics-only batch.
+    pub fn task(&self) -> Option<&Task> {
+        self.task.as_ref()
     }
 
     pub fn has_task(&self) -> bool {
@@ -176,10 +183,11 @@ impl Batch {
             .task
             .as_ref()
             .ok_or("this batch has no task: build it with a track_cfg")?;
-        if obs_out.len() != self.envs.len() * HOVER_OBS_DIM {
+        let obs_dim = task.obs_dim();
+        if obs_out.len() != self.envs.len() * obs_dim {
             return Err(format!(
-                "obs output must hold num_envs * {HOVER_OBS_DIM} = {} values, got {}",
-                self.envs.len() * HOVER_OBS_DIM,
+                "obs output must hold num_envs * {obs_dim} = {} values, got {}",
+                self.envs.len() * obs_dim,
                 obs_out.len()
             ));
         }
@@ -192,30 +200,33 @@ impl Batch {
                 if let Some(seed) = seed {
                     env.reseed(env_seed(seed, i));
                 }
-                env.reset_hover(params, task);
+                env.reset_task(params, task);
             });
         });
-        for (env, row) in self
-            .envs
-            .iter()
-            .zip(obs_out.chunks_exact_mut(HOVER_OBS_DIM))
-        {
-            row.copy_from_slice(&env.out.obs);
+        for (env, row) in self.envs.iter().zip(obs_out.chunks_exact_mut(obs_dim)) {
+            row.copy_from_slice(&env.out.obs[..obs_dim]);
         }
         Ok(())
     }
 
     fn check_step_buffers(&self, actions: &[f32], out: &StepBuffers) -> Result<(), String> {
         self.check_action_count(actions)?;
+        let obs_dim = self
+            .task
+            .as_ref()
+            .ok_or("this batch has no task: build it with a track_cfg")?
+            .obs_dim();
         let n = self.envs.len();
         let checks = [
-            ("obs", out.obs.len(), n * HOVER_OBS_DIM),
-            ("final_obs", out.final_obs.len(), n * HOVER_OBS_DIM),
+            ("obs", out.obs.len(), n * obs_dim),
+            ("final_obs", out.final_obs.len(), n * obs_dim),
             ("reward_terms", out.reward_terms.len(), n * NUM_REWARD_TERMS),
             ("reward", out.reward.len(), n),
             ("terminated", out.terminated.len(), n),
             ("truncated", out.truncated.len(), n),
             ("cause", out.cause.len(), n),
+            ("gates_passed", out.gates_passed.len(), n),
+            ("gate_index", out.gate_index.len(), n),
         ];
         for (name, got, want) in checks {
             if got != want {
@@ -245,9 +256,9 @@ impl Batch {
         pool.install(|| {
             envs.par_iter_mut()
                 .zip(actions.par_chunks_exact(4))
-                .for_each(|(env, a)| env.step_hover(params, task, action_from_f32(a)));
+                .for_each(|(env, a)| env.step_task(params, task, action_from_f32(a)));
         });
-        copy_step_outputs(&self.envs, out);
+        copy_step_outputs(&self.envs, task.obs_dim(), out);
         Ok(())
     }
 
@@ -264,9 +275,9 @@ impl Batch {
             .ok_or("this batch has no task: build it with a track_cfg")?;
         let params = &self.params;
         for (env, a) in self.envs.iter_mut().zip(actions.chunks_exact(4)) {
-            env.step_hover(params, task, action_from_f32(a));
+            env.step_task(params, task, action_from_f32(a));
         }
-        copy_step_outputs(&self.envs, out);
+        copy_step_outputs(&self.envs, task.obs_dim(), out);
         Ok(())
     }
 
@@ -296,8 +307,20 @@ impl Batch {
     }
 
     /// Replace every state from `states`, `num_envs * 17` values laid out row by row.
-    /// Nothing changes unless every state is finite and has a unit quaternion.
+    /// Nothing changes unless every state is finite and has a unit quaternion. A race batch
+    /// restarts every drone heading for gate 0.
     pub fn set_states(&mut self, states: &[f64]) -> Result<(), String> {
+        self.set_states_with_targets(states, None)
+    }
+
+    /// Like `set_states`, and for a race batch also says which gate each drone heads for next
+    /// (`num_envs` gate indices; `None` means gate 0 for all). Hover has no gates, so a hover
+    /// batch refuses `target_gates`.
+    pub fn set_states_with_targets(
+        &mut self,
+        states: &[f64],
+        target_gates: Option<&[u8]>,
+    ) -> Result<(), String> {
         if states.len() != self.envs.len() * STATE_SIZE {
             return Err(format!(
                 "states must hold num_envs * {STATE_SIZE} = {} values, got {}",
@@ -313,26 +336,51 @@ impl Batch {
                 .map_err(|why| format!("environment {i}: {why}"))?;
             new_states.push(state);
         }
+        let gate_count = match (&self.task, target_gates) {
+            (Some(Task::Race(race)), _) => race.track.len(),
+            (_, Some(_)) => {
+                return Err("target_gates only applies to a race task".to_string());
+            }
+            _ => 0,
+        };
+        if let Some(gates) = target_gates {
+            if gates.len() != self.envs.len() {
+                return Err(format!(
+                    "target_gates must hold num_envs = {} values, got {}",
+                    self.envs.len(),
+                    gates.len()
+                ));
+            }
+            if let Some(bad) = gates.iter().find(|&&g| usize::from(g) >= gate_count) {
+                return Err(format!(
+                    "target_gates contains {bad}, but the track has {gate_count} gates"
+                ));
+            }
+        }
         let task = self.task.as_ref();
-        for (env, state) in self.envs.iter_mut().zip(new_states) {
-            env.set_state(state, task);
+        for (i, (env, state)) in self.envs.iter_mut().zip(new_states).enumerate() {
+            let target = target_gates.map_or(0, |gates| usize::from(gates[i]));
+            env.set_state_for_task(state, task, target);
         }
         Ok(())
     }
 }
 
-/// Copy what each environment reported in its latest step into the output arrays.
-fn copy_step_outputs(envs: &[Env], out: &mut StepBuffers) {
+/// Copy what each environment reported in its latest step into the output arrays. An
+/// observation has `obs_dim` values (the rest of an environment's fixed-size array is unused).
+fn copy_step_outputs(envs: &[Env], obs_dim: usize, out: &mut StepBuffers) {
     for (i, env) in envs.iter().enumerate() {
         let step = &env.out;
-        out.obs[i * HOVER_OBS_DIM..(i + 1) * HOVER_OBS_DIM].copy_from_slice(&step.obs);
-        out.final_obs[i * HOVER_OBS_DIM..(i + 1) * HOVER_OBS_DIM].copy_from_slice(&step.final_obs);
+        out.obs[i * obs_dim..(i + 1) * obs_dim].copy_from_slice(&step.obs[..obs_dim]);
+        out.final_obs[i * obs_dim..(i + 1) * obs_dim].copy_from_slice(&step.final_obs[..obs_dim]);
         out.reward_terms[i * NUM_REWARD_TERMS..(i + 1) * NUM_REWARD_TERMS]
             .copy_from_slice(&step.reward_terms);
         out.reward[i] = step.reward;
         out.terminated[i] = step.terminated;
         out.truncated[i] = step.truncated;
         out.cause[i] = step.cause;
+        out.gates_passed[i] = step.gates_passed;
+        out.gate_index[i] = step.gate_index;
     }
 }
 
@@ -502,7 +550,7 @@ mod tests {
 
     // ----- the hover task -----
 
-    use crate::env::test_hover_config;
+    use crate::env::{HOVER_OBS_DIM, test_hover_config};
 
     /// Owned output arrays for `n` environments, so a test can call `step_task` and read results.
     struct Outputs {
@@ -513,6 +561,8 @@ mod tests {
         terminated: Vec<bool>,
         truncated: Vec<bool>,
         cause: Vec<u8>,
+        gates_passed: Vec<u8>,
+        gate_index: Vec<u8>,
     }
 
     impl Outputs {
@@ -525,6 +575,8 @@ mod tests {
                 terminated: vec![false; n],
                 truncated: vec![false; n],
                 cause: vec![0; n],
+                gates_passed: vec![0; n],
+                gate_index: vec![0; n],
             }
         }
 
@@ -537,12 +589,21 @@ mod tests {
                 final_obs: &mut self.final_obs,
                 reward_terms: &mut self.reward_terms,
                 cause: &mut self.cause,
+                gates_passed: &mut self.gates_passed,
+                gate_index: &mut self.gate_index,
             }
         }
     }
 
     fn hover_batch(n: usize, seed: u64, threads: Option<usize>) -> Batch {
-        Batch::with_task(n, test_params(), test_hover_config(), seed, threads).unwrap()
+        Batch::with_task(
+            n,
+            test_params(),
+            Task::Hover(test_hover_config()),
+            seed,
+            threads,
+        )
+        .unwrap()
     }
 
     #[test]

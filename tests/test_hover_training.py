@@ -106,7 +106,8 @@ def test_quad_vec_env_follows_the_vec_env_interface(drone_cfg: dict, task_cfg: d
     assert obs.shape == final_obs.shape == (6, 22)
     assert reward.dtype == np.float64 and reward.shape == (6,)
     assert terminated.dtype == truncated.dtype == np.bool_
-    assert set(env.last_info) == {"reward_terms", "termination_cause"}
+    # The two gate fields were added in milestone 4; hover reports zeros in them.
+    assert set(env.last_info) == {"reward_terms", "termination_cause", "gates_passed", "gate_index"}
 
 
 def test_quad_vec_env_reset_with_a_seed_is_repeatable(drone_cfg: dict, task_cfg: dict) -> None:

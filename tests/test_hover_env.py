@@ -141,9 +141,13 @@ def test_step_accepts_a_strided_action_array(drone_cfg: dict, task_cfg: dict) ->
 def test_the_track_cfg_must_be_a_dict_with_task_hover_and_its_keys(drone_cfg: dict, task_cfg: dict) -> None:
     with pytest.raises(TypeError):
         quadsim.QuadSim(1, drone_cfg, "configs/task_hover.yaml")  # type: ignore[arg-type]
+    # A hover config relabelled as a race (milestone 4 made `race` a real task) lacks the race keys,
+    # and a task name that does not exist is refused.
     racing = {**task_cfg, "task": "race"}
-    with pytest.raises(ValueError, match="not available yet"):
+    with pytest.raises(KeyError, match="gates"):
         quadsim.QuadSim(1, drone_cfg, racing)
+    with pytest.raises(ValueError, match="unknown"):
+        quadsim.QuadSim(1, drone_cfg, {**task_cfg, "task": "drift"})
     missing = copy.deepcopy(task_cfg)
     del missing["reward"]["progress"]
     with pytest.raises(KeyError, match="reward.progress"):
