@@ -1,10 +1,13 @@
-"""Train a PPO policy on a task of the Rust simulator (milestone 3: the hover task).
+"""Train a PPO policy on a task of the Rust simulator: hover (milestone 3) or racing (milestone 4).
 
     python -m quadrace.train --config configs/ppo.yaml --task configs/task_hover.yaml --run-name hover1
+    python -m quadrace.train --task configs/track_fig8.yaml --run-name race1 --total-timesteps 100000000
 
 Everything a run produces goes to `runs/<run-name>/` (not committed): `meta.json` (settings, git
-commit, seed), `metrics.jsonl` (one line per update), TensorBoard logs in `tb/`, and checkpoints.
-Watch it live with  `tensorboard --logdir runs`.
+commit, seed), a copy of the task and drone configs, `metrics.jsonl` (one line per update),
+TensorBoard logs in `tb/`, and checkpoints. Watch it live with  `tensorboard --logdir runs`.
+For a race task the logs also hold gates passed per episode, crashes by gate and speed and
+altitude histograms (`quadrace.monitor`).
 
 A run of more than an hour should be agreed with the owner first (CLAUDE.md): the printed speed
 and the total-timesteps setting tell you in advance how long it will take.
@@ -21,6 +24,7 @@ from pathlib import Path
 import yaml
 
 from quadrace import ppo
+from quadrace.monitor import RaceMonitor
 from quadrace.vec_env import QuadVecEnv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -79,13 +83,19 @@ def main() -> None:
     run_dir = args.runs_dir / run_name
 
     env = QuadVecEnv(num_envs, drone_cfg, track_cfg, seed=config.seed)
+    monitor = RaceMonitor(env) if track_cfg["task"] == "race" else None
     batch = num_envs * config.rollout_len
     print(f"task {track_cfg['task']}, {num_envs} environments, batch {batch:,}, "
           f"{config.total_timesteps:,} steps = {config.total_timesteps // batch} updates, device {ppo.resolve_device(config.device)}")
     print(f"run folder: {run_dir}")
 
+    # Keep the exact settings next to the checkpoints, so the run can be reproduced and evaluated later.
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "task.yaml").write_text(yaml.safe_dump(track_cfg, sort_keys=False), encoding="utf-8")
+    (run_dir / "drone.yaml").write_text(yaml.safe_dump(drone_cfg, sort_keys=False), encoding="utf-8")
+
     start = time.time()
-    result = ppo.train(env, config, run_dir=run_dir, verbose=True)
+    result = ppo.train(env, config, run_dir=run_dir, verbose=True, monitor=monitor)
     seconds = time.time() - start
 
     last = result.history[-1]
@@ -103,7 +113,7 @@ def main() -> None:
     print(f"\nfinished in {seconds / 60:.1f} min ({summary['steps_per_second']:.0f} steps/s); "
           f"final mean return {last['ep_return_mean']:.1f}, mean episode length {last['ep_length_mean']:.0f}")
     print(f"last checkpoint: {checkpoints[-1]}")
-    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]}")
+    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}")
 
 
 if __name__ == "__main__":

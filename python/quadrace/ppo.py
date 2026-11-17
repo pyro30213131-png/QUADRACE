@@ -33,8 +33,10 @@ import math
 import subprocess
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
+from typing import Protocol
 
 import numpy as np
 import torch
@@ -505,17 +507,40 @@ class TrainResult:
     run_dir: Path | None = None
 
 
+class Monitor(Protocol):
+    """Extra logging for a task: `quadrace.monitor.RaceMonitor` is the one that exists."""
+
+    def observe(self, info: dict[str, np.ndarray], done: np.ndarray) -> None:
+        """Called after every environment step with that step's `info` and the finished-episode mask."""
+
+    def finish_update(self) -> tuple[dict[str, float], dict[str, np.ndarray]]:
+        """Called at the end of each update: (scalar metrics, histograms), then a fresh tally."""
+
+
 def resolve_device(name: str) -> torch.device:
     if name == "auto":
         return torch.device("cuda" if torch.cuda.is_available() else "cpu")
     return torch.device(name)
 
 
-def train(env: VecEnv, config: PPOConfig, run_dir: Path | None = None, verbose: bool = False) -> TrainResult:
+def train(
+    env: VecEnv,
+    config: PPOConfig,
+    run_dir: Path | None = None,
+    verbose: bool = False,
+    monitor: Monitor | None = None,
+    on_update: Callable[[int, dict, Policy], None] | None = None,
+) -> TrainResult:
     """Train a PPO agent on `env` for `config.total_timesteps` environment steps.
 
     If `run_dir` is given, the run writes there: `meta.json` (config, git commit, seed),
     `metrics.jsonl` (one line per update), TensorBoard logs in `tb/`, and checkpoints.
+
+    Two optional hooks, both used by the racing task and neither changing the learning:
+    - `monitor` (see `quadrace.monitor.RaceMonitor`) is shown every step's `info` and adds its own
+      scalars and histograms to the logs of each update;
+    - `on_update(update, metrics, policy)` is called at the end of every update with the current
+      policy, for example to stream a rollout of it to the Rerun viewer.
     """
     config.validate(env.num_envs)
     device = resolve_device(config.device)
@@ -610,6 +635,8 @@ def train(env: VecEnv, config: PPOConfig, run_dir: Path | None = None, verbose: 
                     term_sums += info["reward_terms"].sum(axis=0)
                 if done.any() and "termination_cause" in info:
                     np.add.at(cause_counts, info["termination_cause"][done], 1)
+                if monitor is not None:
+                    monitor.observe(info, done)
 
             # Episode statistics use the raw reward.
             episode_return += reward
@@ -684,6 +711,10 @@ def train(env: VecEnv, config: PPOConfig, run_dir: Path | None = None, verbose: 
                 metrics[f"episode_end_share/{name}"] = float(cause_counts[code] / cause_counts.sum())
         if agent.log_std is not None:
             metrics["action_std"] = float(agent.log_std.exp().mean().item())
+        histograms: dict[str, np.ndarray] = {}
+        if monitor is not None:
+            extra_scalars, histograms = monitor.finish_update()
+            metrics.update(extra_scalars)
         history.append(metrics)
 
         if metrics_file is not None:
@@ -693,6 +724,8 @@ def train(env: VecEnv, config: PPOConfig, run_dir: Path | None = None, verbose: 
             for name, value in metrics.items():
                 if name not in ("update", "global_step") and not math.isnan(value):
                     writer.add_scalar(name, value, global_step)
+            for name, values in histograms.items():
+                writer.add_histogram(name, values, global_step)
         if verbose and (update % 10 == 0 or update == num_updates):
             print(
                 f"update {update}/{num_updates}  step {global_step}  return {metrics['ep_return_mean']:.1f}  "
@@ -703,6 +736,8 @@ def train(env: VecEnv, config: PPOConfig, run_dir: Path | None = None, verbose: 
                 run_dir / f"checkpoint_{update:06d}.pt",
                 agent, optimizer, obs_rms, reward_scaler, config, update, global_step,
             )
+        if on_update is not None:
+            on_update(update, metrics, Policy(agent, obs_rms, config.clip_obs, device))
 
     if writer is not None:
         writer.close()
