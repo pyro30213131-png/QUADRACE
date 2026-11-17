@@ -1,0 +1,86 @@
+# configs/track_fig8.yaml
+#
+# The figure-8 racing track and task (handoff section 8): eight gates at z = 2.0 m on the curve
+#     x = 8 sin(s),  y = 4 sin(2s),   at s = pi/8 + k*pi/4 for k = 0..7,
+# each facing along the curve's tangent (8 cos s, 8 cos 2s), flown in list order and then around
+# again. Pass this file (read with yaml.safe_load) as `track_cfg` to `quadsim.QuadSim`.
+#
+# Values are the handoff's starting values. Units: SI (metres, seconds, radians). Reward and
+# reset numbers are starting values and may be tuned; every change goes in docs/tuning-log.md.
+# tests/test_race_env.py checks the gate list below against the formula above.
+
+task: race
+
+drone_radius: 0.15             # m: the drone is a sphere of this radius for gate crossings
+opening_scale: 2.0             # every gate's opening is multiplied by this (curriculum: 2.0, 1.5, 1.0)
+
+episode:
+  max_seconds: 30.0            # cut off (truncated, cause 6) after this long: 1500 policy steps
+  no_gate_seconds: 6.0         # cut off (truncated, cause 5) after this long without passing a gate
+
+termination:                   # these end the episode (terminated)
+  min_altitude: 0.1            # m: below this the drone has hit the ground (cause 3)
+  max_altitude: 8.0            # m: above this the drone is out of bounds (cause 4)
+  bounds_margin: 5.0           # m: further than this outside the box around the gates, in x and y (cause 4)
+
+reset:                         # how an episode starts
+  start: random_gate           # random_gate (training) or start_line (evaluation: rest, 3 m before gate 0)
+  # Training starts (random_gate): spawn between the previous gate and the target gate ...
+  min_fraction: 0.1            # ... this far along the straight line between their centres,
+  max_fraction: 0.6            # ... up to this far (fraction of the way)
+  stacked_gate_distance: 2.0   # m: two gates closer than this horizontally are "stacked" (Split-S gates 4 and 5)
+  stacked_beyond_min: 0.5      # m: stacked gates: spawn this far beyond the previous gate along its pass direction ...
+  stacked_beyond_max: 2.0      # m: ... up to this far
+  position_noise: 0.5          # m: then move the spawn point by up to this far, in a random direction
+  yaw_noise: 0.3               # rad: yaw is the direction of travel plus or minus up to this
+  max_tilt: 0.2                # rad: start tilted up to this far from level, in a random direction
+  max_speed: 8.0               # m/s: start moving toward the target gate at up to this speed
+  min_altitude: 0.5            # m: never spawn lower than this
+  # Evaluation starts (start_line):
+  start_line_distance: 3.0     # m before gate 0, along its pass direction, at rest (the handoff's start)
+  start_line_noise: 0.0        # m: shift the start by up to this far; 0 is the handoff's exact start
+  # Motors start at hover thrust; body rates start at zero.
+
+reward:                        # per policy step
+  progress: 1.0                # per metre closer to the target gate than on the previous step
+  gate: 2.5                    # per gate passed
+  body_rate: 0.0002            # penalty per (rad/s)^2 of body rate
+  action_change: 0.002         # penalty per squared change of the action since the last step
+  crash: 5.0                   # penalty, once, when the episode terminates (frame hit, missed gate, ground, out of bounds)
+
+# Gate frame: x along the pass direction, y left, z up. `orientation` is the quaternion (w, x, y, z)
+# that turns the gate frame into the world frame: here a rotation about world z by the yaw in the comment.
+# `opening` is the side length of the square opening at scale 1; `frame_width` the border around it.
+gates:
+  - position: [3.061467459, 2.828427125, 2.0]
+    orientation: [0.947128420, 0.0, 0.0, 0.320854727]   # yaw 37.43 deg (k = 0)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [7.391036260, 2.828427125, 2.0]
+    orientation: [0.859058540, 0.0, 0.0, -0.511877354]   # yaw -61.58 deg (k = 1)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [7.391036260, -2.828427125, 2.0]
+    orientation: [0.511877354, 0.0, 0.0, -0.859058540]   # yaw -118.42 deg (k = 2)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [3.061467459, -2.828427125, 2.0]
+    orientation: [0.320854727, 0.0, 0.0, 0.947128420]   # yaw 142.57 deg (k = 3)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [-3.061467459, 2.828427125, 2.0]
+    orientation: [0.320854727, 0.0, 0.0, 0.947128420]   # yaw 142.57 deg (k = 4)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [-7.391036260, 2.828427125, 2.0]
+    orientation: [0.511877354, 0.0, 0.0, -0.859058540]   # yaw -118.42 deg (k = 5)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [-7.391036260, -2.828427125, 2.0]
+    orientation: [0.859058540, 0.0, 0.0, -0.511877354]   # yaw -61.58 deg (k = 6)
+    opening: 1.0
+    frame_width: 0.15
+  - position: [-3.061467459, -2.828427125, 2.0]
+    orientation: [0.947128420, 0.0, 0.0, 0.320854727]   # yaw 37.43 deg (k = 7)
+    opening: 1.0
+    frame_width: 0.15
