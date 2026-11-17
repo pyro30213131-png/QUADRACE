@@ -1249,6 +1249,55 @@ mod tests {
     }
 
     #[test]
+    fn the_position_noise_really_moves_the_spawn_point_off_the_line_between_the_gates() {
+        // The ranges test only checks the noise is not too big. This checks it is there: with 0.5 m
+        // of noise, a good share of spawn points are well off the line (a uniform ball of radius
+        // 0.5 has a mean distance of 0.375 m from its centre, less when measured to a segment).
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 12);
+        let mut total_distance = 0.0;
+        let mut farthest: f64 = 0.0;
+        for _ in 0..1000 {
+            env.reset_race(&params, &race);
+            let target = env.target_gate;
+            let c_prev = race.track.gates[(target + 3) % 4].center_w;
+            let c_target = race.track.gates[target].center_w;
+            let off_line = distance_to_segment(
+                env.state.pos_w,
+                c_prev + (c_target - c_prev) * 0.1,
+                c_prev + (c_target - c_prev) * 0.6,
+            );
+            total_distance += off_line;
+            farthest = farthest.max(off_line);
+        }
+        assert!(
+            total_distance / 1000.0 > 0.15,
+            "mean {}",
+            total_distance / 1000.0
+        );
+        assert!(farthest > 0.4, "farthest {farthest}");
+    }
+
+    #[test]
+    fn a_gate_ending_wins_over_the_ground_check_in_the_same_step() {
+        // A gate low to the ground (centre 0.6 m up) whose frame reaches below the 0.1 m limit.
+        // The drone hits its frame at 0.05 m: the frame hit came first in time, and it is the
+        // cause reported, not the altitude that the drone also ends the step with.
+        let (params, mut race) = (test_params(), test_race_config());
+        race.track = Track::new(vec![gate_facing_x(Vec3::new(5.0, 0.0, 0.6))], 1.0, 0.15).unwrap();
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.0, 0.05),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.step_race(&params, &race, hover_action(&params));
+        assert!(env.out.terminated);
+        assert_eq!(env.out.cause, CAUSE_FRAME_HIT); // m = 0.55 is in the frame band (0.35, 0.80]
+    }
+
+    #[test]
     fn the_same_seed_gives_the_same_training_resets_and_another_seed_does_not() {
         let (params, race) = (test_params(), test_race_config());
         let start = |seed: u64| {
