@@ -1,6 +1,6 @@
 # Milestone 4: gates
 
-> **Milestone 4 is done locally: on three training seeds, the policy passes 3 gates in a row in 200 of 200 evaluation episodes on the figure-8 with 2.0x gate openings (the requirement is 90%).** Each seed trained for about 4 minutes. CI has not run on these commits yet (it runs when they are pushed). See `docs/STATUS.md`.
+> **Milestone 4 is done: on three training seeds, the policy passes 3 gates in a row in 200 of 200 evaluation episodes on the figure-8 with 2.0x gate openings (the requirement is 90%), and CI is green.** Each seed trained for about 4 minutes. CI run #7 (commit `85ec276`) passed every step on both Windows (220 s) and Ubuntu (236 s). See `docs/STATUS.md`.
 
 Exit test (handoff sections 8 and 10): on the figure-8 at 2.0x openings, the drone passes 3 gates in a row in 90% of episodes.
 

@@ -4,7 +4,7 @@ Last updated: 2026-11-17.
 
 ## Current milestone
 
-**Milestone 4 (gates): done locally; not pushed, so CI has not run on it yet.** The exit test is met on three training seeds. Milestones 0 to 3 are done with CI green (run #6). Milestone 5 (full lap, curriculum to 1.0x) has not been started, per the session protocol; it waits for the owner's go.
+**Milestone 4 (gates): done, pushed, CI green (run #7, commit `85ec276`).** The exit test is met on three training seeds. Milestones 0 to 4 are done. Milestone 5 (full lap, curriculum to 1.0x) has not been started, per the session protocol; it waits for the owner's go.
 
 Milestone 4 exit test (handoff section 10): on the figure-8 at 2.0x openings, the drone passes 3 gates in a row in 90% of episodes.
 
@@ -16,13 +16,13 @@ Milestone 4 exit test (handoff section 10): on the figure-8 at 2.0x openings, th
 | `configs/track_fig8.yaml` | **Done.** Checked against the handoff's formula by a test. |
 | Monitoring (`monitor.py`), race evaluation (`evaluate.py`), live view and replay (`race_viz.py`), `train.py --live-view` | **Done.** 33 more Python tests; the live view was tested with a file sink, not watched in a window. |
 | Exit test | **Met.** Seeds 1, 2, 3 (20 million steps, about 4 minutes each): 200, 200 and 200 of 200 episodes pass 3 gates in a row from the start line (need 180); from random training starts 187, 185 and 193 of 200. Checked independently with NumPy on true positions. Lap time 3.36 to 3.39 s at up to 19.5 m/s. |
-| CI green on these commits (handoff rule 9) | **Not yet.** Waits for a push (the owner decides when). |
+| CI green on these commits (handoff rule 9) | **Met.** CI run #7 (commit `85ec276`, all milestone 4 commits) passed every step on `windows-latest` (220 s) and `ubuntu-latest` (236 s). |
 
 Milestone 3 (PPO and hover) stays done: hover exit test met (200, 199, 200 of 200), CI run #6 green on `windows-latest` (285 s) and `ubuntu-latest` (130 s). The same three hover policies still score 200, 199, 200 on the milestone 4 build.
 
 ## Owner actions (what only you can do)
 
-1. **Decide whether to push.** The milestone 3 docs commit (`40510bb`) and all the milestone 4 commits are local. CI should be green on both systems before milestone 4 counts as finished (handoff rule 9).
+1. **Nothing is waiting to be pushed.** Everything through milestone 4 is on GitHub and CI is green.
 2. **Check one reading of the handoff** (`docs/milestone-4.md`, "Choices worth knowing", item 1): I took "opening 1.0 m" to mean the full side of the square opening (`h = 0.5 m` at 1.0x). If the handoff meant `h = 1.0 m`, the gates are half as wide as intended and it is one number in `configs/track_fig8.yaml`.
 3. **Look at it.** `python -m quadrace.race_viz --checkpoint runs\race_fig8_seed1\checkpoint_000152.pt --rerun` opens the Rerun replay (the files are in `runs\renders\`). Say go when you want milestone 5.
 4. **Note on the commit identity.** Commits carry your existing git identity (`git config user.name` and `user.email`). The repo is public (GitHub's API answered without a login), so that name and the commit email are visible to everyone. If you want a different email, tell me before more commits pile up: changing the commits already pushed means another history rewrite and force-push.
@@ -51,7 +51,7 @@ Measured on 2026-11-17 on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.
 | `maturin develop --release` | builds and installs (exit code 0) |
 | Mutation check on `ref_sim.py` (milestone 1) | 15 deliberate bugs, all caught (one needed a new test, added) |
 | Mutation check on the Rust code (milestone 2) | 14 deliberate bugs, all caught (one needed a new test, one needed the drag-enabled parity test) |
-| CI runs #1 to #6 on GitHub (milestones 0 to 3) | both `windows-latest` and `ubuntu-latest` passed every step, every time (#6, the final milestone 3 commit: Ubuntu 130 s, Windows 285 s) |
+| CI runs #1 to #7 on GitHub (milestones 0 to 4) | both `windows-latest` and `ubuntu-latest` passed every step, every time (#6, the final milestone 3 commit: Ubuntu 130 s, Windows 285 s; #7, the final milestone 4 commit: Ubuntu 236 s, Windows 220 s; Python tests took 126 s on Ubuntu and 71 s on Windows this time, the opposite of before, cause not investigated) |
 | Fresh clone of `3efb6d2` from GitHub, built and tested here | fmt, clippy, 38 Rust tests, `maturin develop --release`, 71 Python tests: all passed |
 
 The individual numbers (parity differences, throughput table, physics checks, PPO cross-check tables) are in `docs/milestone-1.md`, `docs/milestone-2.md` and `docs/milestone-3.md`. No test was weakened, skipped or deleted.
@@ -75,7 +75,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 - Versions checked against current sources: crates.io, the PyO3 getting-started guide, PyPI, GitHub releases. Full table in `README.md`.
 - **Milestone 1:** `python/quadrace/ref_sim.py` (one quadrotor in NumPy float64: rigid body with RK4, rate controller, mixing and allocation, motor lag, action mapping, optional linear drag), `tests/test_ref_sim.py` (31 test cases) and `docs/milestone-1.md`. Pushed; CI green.
 - **Milestone 2:** the Rust simulator in `crates/quadsim/src/` (`math.rs`, `params.rs`, `motors.rs`, `controller.rs`, `dynamics.rs`, `env.rs`, `batch.rs`, and the PyO3 `QuadSim` class in `lib.rs`), `tests/test_parity.py`, `tests/test_determinism.py`, 38 Rust unit tests, `benches/step.rs` (criterion) and `docs/milestone-2.md`. Dependencies added: `rayon` 1.12 and, for benchmarks only, `criterion` 0.8 (both approved in CLAUDE.md). Pushed; CI green.
-- **Milestone 4 (local commits, not pushed):** `track.rs` and `race.rs` in the Rust simulator (a `Task` enum in `env.rs` lets one batch fly hover or race; `batch.rs` and `lib.rs` wired up), `configs/track_fig8.yaml`, `monitor.py`, `evaluate_race` in `evaluate.py`, `race_viz.py` (Rerun replay, live view, top-down picture), `train.py` options (`--task` for race, `--live-view`, `--live-view-file`), a `race_task_step` benchmark, the `GateChaser` test controller, and tests (`test_race_env.py`, `test_race_training.py`, `test_race_viz.py`, Rust tests). `docs/milestone-4.md` is final; `docs/images/race_fig8_top_down.png` is its picture. No new crate or pip package was added.
+- **Milestone 4 (pushed; CI green):** `track.rs` and `race.rs` in the Rust simulator (a `Task` enum in `env.rs` lets one batch fly hover or race; `batch.rs` and `lib.rs` wired up), `configs/track_fig8.yaml`, `monitor.py`, `evaluate_race` in `evaluate.py`, `race_viz.py` (Rerun replay, live view, top-down picture), `train.py` options (`--task` for race, `--live-view`, `--live-view-file`), a `race_task_step` benchmark, the `GateChaser` test controller, and tests (`test_race_env.py`, `test_race_training.py`, `test_race_viz.py`, Rust tests). `docs/milestone-4.md` is final; `docs/images/race_fig8_top_down.png` is its picture. No new crate or pip package was added.
 - **Milestone 3, part 2 (pushed; CI green):** the hover task in the Rust simulator (`env.rs`, `batch.rs`, `lib.rs`; the `rand` 0.10 and `rand_pcg` 0.10 crates, approved in CLAUDE.md), `configs/task_hover.yaml`, `configs/ppo.yaml`, `QuadVecEnv`, `train.py`, `evaluate.py`, and tests (`test_hover_env.py`, `test_hover_training.py`, more in `test_ppo.py`, and Rust tests). `docs/milestone-3.md` is final. Trained policies live in `runs/` (not committed).
 - **Milestone 3, part 1 (pushed; CI green):** `python/quadrace/ppo.py`, `vec_env.py`, `ppo_crosscheck.py`, `tests/test_ppo.py`, `docs/tuning-log.md`. Installed in `.venv` on 2026-11-15 with the owner's go-ahead: PyTorch 2.14.1 with CUDA 12.6 (a 2.42 GB download from `download.pytorch.org`; the driver supports CUDA 12.9, so the CUDA 13 builds would not work), TensorBoard 2.21.0, gymnasium 1.4.0 and Stable-Baselines3 2.9.2 (all approved in CLAUDE.md; the last for the cross-check only). Free disk space on C: is now about 12.5 GB. CI installs CPU PyTorch 2.14.1.
 
@@ -98,7 +98,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 6. **The reading of "opening 1.0 m"** as the full side of the square (so `h = 0.5 m`); the handoff could also mean `h = 1.0 m`. Decides how hard the gates are; one number to change.
 7. **The racing exit test is easy at 2.0x.** All three seeds pass at once, and the 200 start-line episodes are nearly one episode (a deterministic policy from a 0.1 m start noise). Robustness to starts is better shown by the random-start numbers (185 to 193 of 200). Whether 1.0x openings are reachable is the milestone 5 question.
 8. **The live view was tested with a file sink**, not watched through a window during a real training run.
-9. **CI on the milestone 4 commits** has not run (not pushed). Pytest now takes longer (243 tests); the Windows job was 285 s before.
+9. **CI time varies between runs.** Run #7 took 220 s on Windows and 236 s on Ubuntu with 243 Python tests (run #6: 285 s and 130 s with 177). The swap in which system is slower was not investigated; both are well inside the ten-minute guideline.
 
 ## Decisions and deviations
 
