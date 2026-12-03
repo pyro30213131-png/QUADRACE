@@ -495,6 +495,29 @@ def load_checkpoint(path: Path, device: str = "cpu") -> tuple[Policy, dict]:
     return Policy(agent, obs_rms, config["clip_obs"], torch_device), info
 
 
+def warm_start(agent: Agent, obs_rms: RunningMeanStd | None, path: Path, device: torch.device) -> dict:
+    """Load a checkpoint's network weights (and observation statistics) into a new run's `agent`.
+
+    Only what describes the policy is taken over. The optimizer is not (its running averages belong to
+    the old task), and neither is the step counter, so the new run starts its own schedule. Raises
+    `ValueError` if the checkpoint's network does not have the same shape as `agent`, or if one run
+    normalizes observations and the other does not. Returns what is known about the checkpoint, for
+    the run's `meta.json`.
+    """
+    data = torch.load(path, map_location=device, weights_only=True)
+    # init_log_std only sets the starting value of a fresh network, so it need not match.
+    shape = ("obs_dim", "act_dim", "n_actions", "hidden_sizes")
+    spec = {key: data["agent_spec"][key] for key in shape}
+    if spec != {key: agent.spec[key] for key in shape}:
+        raise ValueError(f"cannot start from {path}: its network {spec} differs from this run's")
+    if (data["obs_rms"] is None) != (obs_rms is None):
+        raise ValueError(f"cannot start from {path}: one run normalizes observations and the other does not")
+    agent.load_state_dict(data["agent"])
+    if obs_rms is not None:
+        obs_rms.load_state(data["obs_rms"])
+    return {"update": data["update"], "global_step": data["global_step"], "git": data["git"]}
+
+
 # --------------------------------------------------------------------------
 # Training
 # --------------------------------------------------------------------------
@@ -529,18 +552,25 @@ def train(
     run_dir: Path | None = None,
     verbose: bool = False,
     monitor: Monitor | None = None,
-    on_update: Callable[[int, dict, Policy], None] | None = None,
+    on_update: Callable[[int, dict, Policy], bool | None] | None = None,
+    init_from: Path | None = None,
 ) -> TrainResult:
     """Train a PPO agent on `env` for `config.total_timesteps` environment steps.
 
     If `run_dir` is given, the run writes there: `meta.json` (config, git commit, seed),
     `metrics.jsonl` (one line per update), TensorBoard logs in `tb/`, and checkpoints.
 
-    Two optional hooks, both used by the racing task and neither changing the learning:
+    `init_from` is a checkpoint to start from instead of a fresh network: its network weights and
+    observation statistics are loaded (a fresh optimizer and learning-rate schedule are used). This
+    is how a curriculum goes from one stage to the next (`docs/milestone-5.md`).
+
+    Two optional hooks, both used by the racing task:
     - `monitor` (see `quadrace.monitor.RaceMonitor`) is shown every step's `info` and adds its own
-      scalars and histograms to the logs of each update;
+      scalars and histograms to the logs of each update; it does not change the learning;
     - `on_update(update, metrics, policy)` is called at the end of every update with the current
-      policy, for example to stream a rollout of it to the Rerun viewer.
+      policy, for example to stream a rollout of it to the Rerun viewer. If it returns `True`,
+      training stops after that update (the policy is saved first), which is how a curriculum stage
+      ends as soon as its goal is met. Returning nothing never changes the learning.
     """
     config.validate(env.num_envs)
     device = resolve_device(config.device)
@@ -558,6 +588,7 @@ def train(
     term_names = tuple(getattr(env, "reward_term_names", ()))
     obs_rms = RunningMeanStd((env.obs_dim,)) if config.normalize_obs else None
     reward_scaler = RewardScaler(num_envs, config.gamma, config.clip_reward) if config.normalize_reward else None
+    init_info = warm_start(agent, obs_rms, init_from, device) if init_from is not None else None
 
     def normalized(obs: np.ndarray) -> np.ndarray:
         return obs if obs_rms is None else obs_rms.normalize(obs, config.clip_obs)
@@ -573,6 +604,7 @@ def train(
             "git": _git_state(),
             "device": str(device),
             "torch": torch.__version__,
+            "init_from": None if init_info is None else {"path": str(init_from), **init_info},
         }
         (run_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
         metrics_file = open(run_dir / "metrics.jsonl", "w", encoding="utf-8")
@@ -731,13 +763,20 @@ def train(
                 f"update {update}/{num_updates}  step {global_step}  return {metrics['ep_return_mean']:.1f}  "
                 f"{metrics['steps_per_second']:.0f} steps/s"
             )
-        if run_dir is not None and (update % config.save_every_updates == 0 or update == num_updates):
+        saved_this_update = run_dir is not None and (update % config.save_every_updates == 0 or update == num_updates)
+        if saved_this_update:
             save_checkpoint(
                 run_dir / f"checkpoint_{update:06d}.pt",
                 agent, optimizer, obs_rms, reward_scaler, config, update, global_step,
             )
-        if on_update is not None:
-            on_update(update, metrics, Policy(agent, obs_rms, config.clip_obs, device))
+        if on_update is not None and on_update(update, metrics, Policy(agent, obs_rms, config.clip_obs, device)):
+            # The hook asked to stop (a curriculum stage reached its goal). Keep the policy it saw.
+            if run_dir is not None and not saved_this_update:
+                save_checkpoint(
+                    run_dir / f"checkpoint_{update:06d}.pt",
+                    agent, optimizer, obs_rms, reward_scaler, config, update, global_step,
+                )
+            break
 
     if writer is not None:
         writer.close()

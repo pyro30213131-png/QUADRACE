@@ -26,6 +26,7 @@ import numpy as np
 import yaml
 
 from quadrace import ppo, ref_sim
+from quadrace.evaluate import with_opening_scale
 from quadrace.viz import _DRONE_COLORS, _circle, drone_geometry, open_in_rerun_viewer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -365,6 +366,7 @@ def main() -> None:
     parser.add_argument("--start", choices=("start_line", "random_gate"), default="start_line")
     parser.add_argument("--start-noise", type=float, default=0.1)
     parser.add_argument("--scale", type=float, default=2.0, help="how much larger than life the drones are drawn")
+    parser.add_argument("--opening-scale", type=float, default=None, help="scale every gate's opening (default: the task file's)")
     parser.add_argument("--rerun", action="store_true", help="also write a Rerun recording and open the viewer on it")
     parser.add_argument("--no-viewer", action="store_true", help="with --rerun: write the .rrd file but do not open the viewer")
     args = parser.parse_args()
@@ -374,7 +376,7 @@ def main() -> None:
     with open(args.drone, encoding="utf-8") as f:
         drone_cfg = yaml.safe_load(f)
     with open(args.task, encoding="utf-8") as f:
-        track_cfg = yaml.safe_load(f)
+        track_cfg = with_opening_scale(yaml.safe_load(f), args.opening_scale)
     policy, info = ppo.load_checkpoint(args.checkpoint, device="cpu")
 
     rollout = record_race_rollout(policy, drone_cfg, track_cfg, args.drones, args.seed, args.seconds, args.start, args.start_noise)

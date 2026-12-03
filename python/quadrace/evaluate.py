@@ -102,6 +102,17 @@ def evaluate_hover(
     return result
 
 
+def with_opening_scale(track_cfg: dict, scale: float | None) -> dict:
+    """A copy of a race track config with every gate's opening scaled by `scale` (2.0, 1.5, 1.0 in the
+    curriculum). `None` keeps the config's own value. Only the opening changes, not the frame width."""
+    cfg = copy.deepcopy(track_cfg)
+    if scale is not None:
+        if not (np.isfinite(scale) and scale > 0):
+            raise ValueError(f"opening scale must be a positive number, got {scale}")
+        cfg["opening_scale"] = float(scale)
+    return cfg
+
+
 def evaluate_race(
     policy: ppo.Policy,
     drone_cfg: dict,
@@ -232,6 +243,7 @@ def main() -> None:
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--start", choices=("start_line", "random_gate"), default="start_line", help="race only")
     parser.add_argument("--start-noise", type=float, default=RACE_START_NOISE_M, help="race only: metres; 0 is the exact start")
+    parser.add_argument("--opening-scale", type=float, default=None, help="race only: scale every gate's opening (default: the task file's)")
     parser.add_argument("--out", type=Path, default=None, help="also write the result as JSON here")
     args = parser.parse_args()
 
@@ -241,8 +253,10 @@ def main() -> None:
         task_cfg = yaml.safe_load(f)
     policy, info = ppo.load_checkpoint(args.checkpoint, device=args.device)
     if task_cfg["task"] == "race":
-        report_race(args, policy, info, drone_cfg, task_cfg)
+        report_race(args, policy, info, drone_cfg, with_opening_scale(task_cfg, args.opening_scale))
         return
+    if args.opening_scale is not None:
+        raise SystemExit("--opening-scale is for the race task")
     result = evaluate_hover(policy, drone_cfg, task_cfg, args.episodes, args.seed)
     result["checkpoint"] = str(args.checkpoint)
     result["checkpoint_update"] = info["update"]

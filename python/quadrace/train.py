@@ -24,6 +24,8 @@ from pathlib import Path
 import yaml
 
 from quadrace import ppo
+from quadrace.curriculum import StageEvaluator
+from quadrace.evaluate import with_opening_scale
 from quadrace.monitor import RaceMonitor
 from quadrace.vec_env import QuadVecEnv
 
@@ -67,6 +69,15 @@ def main() -> None:
     parser.add_argument("--live-view-file", type=Path, default=None,
                         help="race only: like --live-view, but write a .rrd recording instead of opening a window")
     parser.add_argument("--live-view-every", type=float, default=15.0, help="seconds of wall-clock time between drawings")
+    parser.add_argument("--opening-scale", type=float, default=None,
+                        help="race only: scale every gate's opening (the curriculum: 2.0, 1.5, 1.0); default: the task file's")
+    parser.add_argument("--init-from", type=Path, default=None,
+                        help="start from this checkpoint's network and observation statistics (the previous curriculum stage)")
+    parser.add_argument("--stage-goal", type=float, default=None,
+                        help="race only: evaluate laps from the start line during training and stop once this share of 200 "
+                             "episodes complete a lap on --stage-patience evaluations in a row (the handoff's curriculum uses 0.90)")
+    parser.add_argument("--stage-patience", type=int, default=2)
+    parser.add_argument("--eval-every", type=int, default=20, help="with --stage-goal: evaluate every this many updates")
     args = parser.parse_args()
 
     cfg = load_yaml(args.config)
@@ -83,6 +94,10 @@ def main() -> None:
     )
     num_envs = args.num_envs or cfg["env"]["num_envs"]
     drone_cfg, track_cfg = load_yaml(args.drone), load_yaml(args.task)
+    if track_cfg["task"] == "race":
+        track_cfg = with_opening_scale(track_cfg, args.opening_scale)
+    elif args.opening_scale is not None or args.stage_goal is not None:
+        raise SystemExit("--opening-scale and --stage-goal are for the race task")
 
     run_name = args.run_name or f"{track_cfg['task']}-seed{config.seed}-{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = args.runs_dir / run_name
@@ -93,6 +108,8 @@ def main() -> None:
     print(f"task {track_cfg['task']}, {num_envs} environments, batch {batch:,}, "
           f"{config.total_timesteps:,} steps = {config.total_timesteps // batch} updates, device {ppo.resolve_device(config.device)}")
     print(f"run folder: {run_dir}")
+    if track_cfg["task"] == "race":
+        print(f"gate openings {track_cfg['opening_scale']}x" + (f", starting from {args.init_from}" if args.init_from else ""))
 
     # Keep the exact settings next to the checkpoints, so the run can be reproduced and evaluated later.
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -108,11 +125,25 @@ def main() -> None:
 
         live = LiveView(drone_cfg, track_cfg, sink=args.live_view_file or "spawn", every_seconds=args.live_view_every)
 
+    # A curriculum stage: evaluate laps now and then, and stop the run once the goal is met.
+    stage = None
+    if args.stage_goal is not None:
+        stage = StageEvaluator(drone_cfg, track_cfg, run_dir, every_updates=args.eval_every, goal=args.stage_goal,
+                               patience=args.stage_patience)
+    hooks = [hook for hook in (live, stage) if hook is not None]
+
+    def on_update(update: int, metrics: dict, policy: ppo.Policy) -> bool:
+        stops = [bool(hook(update, metrics, policy)) for hook in hooks]  # every hook runs, whatever the others say
+        return any(stops)
+
     start = time.time()
-    result = ppo.train(env, config, run_dir=run_dir, verbose=True, monitor=monitor, on_update=live)
+    result = ppo.train(env, config, run_dir=run_dir, verbose=True, monitor=monitor,
+                       on_update=on_update if hooks else None, init_from=args.init_from)
     seconds = time.time() - start
     if live is not None:
         live.close()
+    if stage is not None:
+        stage.close()
 
     last = result.history[-1]
     summary = {
@@ -123,13 +154,20 @@ def main() -> None:
         "steps_per_second": last["global_step"] / seconds,
         "final_ep_return_mean": last["ep_return_mean"],
         "final_ep_length_mean": last["ep_length_mean"],
+        "opening_scale": track_cfg.get("opening_scale"),
+        "init_from": None if args.init_from is None else str(args.init_from),
+        "stage_goal": args.stage_goal,
+        "stage_goal_met": None if stage is None else stage.goal_met,
     }
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     checkpoints = sorted(run_dir.glob("checkpoint_*.pt"))
     print(f"\nfinished in {seconds / 60:.1f} min ({summary['steps_per_second']:.0f} steps/s); "
           f"final mean return {last['ep_return_mean']:.1f}, mean episode length {last['ep_length_mean']:.0f}")
     print(f"last checkpoint: {checkpoints[-1]}")
-    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}")
+    if stage is not None:
+        print(f"stage goal ({args.stage_goal:.0%} laps at {track_cfg['opening_scale']}x): {'MET' if stage.goal_met else 'NOT met'}")
+    scale_option = f" --opening-scale {args.opening_scale}" if args.opening_scale is not None else ""
+    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{scale_option}")
 
 
 if __name__ == "__main__":
