@@ -143,6 +143,7 @@ fn bench_race_config() -> RaceConfig {
         start_min_altitude: 0.5,
         line_distance: 3.0,
         line_position_noise: 0.0,
+        start_line_fraction: 0.0,
         weight_progress: 1.0,
         weight_gate: 2.5,
         weight_body_rate: 0.0002,

@@ -74,6 +74,11 @@ pub struct RaceConfig {
     // Start-line resets (evaluation).
     pub line_distance: f64,       // m before gate 0 (the handoff says 3)
     pub line_position_noise: f64, // m; 0 is the handoff's exact start
+    /// Training only: the share of random-gate resets that instead start at rest before gate 0, the way an
+    /// evaluation episode does (0 keeps the handoff's training starts exactly; the random numbers drawn do
+    /// not change either). Random starts almost never begin at rest, so without this the policy hardly
+    /// practises the start of a lap.
+    pub start_line_fraction: f64,
 
     pub weight_progress: f64, // reward per metre closer to the target gate
     pub weight_gate: f64,     // reward per gate passed
@@ -115,6 +120,14 @@ impl RaceConfig {
         non_negative("reset.stacked_beyond_min", self.stacked_beyond_min)?;
         non_negative("reset.start_line_distance", self.line_distance)?;
         non_negative("reset.start_line_noise", self.line_position_noise)?;
+        if !(self.start_line_fraction.is_finite()
+            && (0.0..=1.0).contains(&self.start_line_fraction))
+        {
+            return Err(format!(
+                "track_cfg: reset.start_line_fraction must be between 0 and 1, got {}",
+                self.start_line_fraction
+            ));
+        }
         for (name, value) in [
             ("reward.progress", self.weight_progress),
             ("reward.gate", self.weight_gate),
@@ -178,7 +191,17 @@ impl Env {
     /// into `out.obs`.
     pub fn reset_race(&mut self, params: &DroneParams, race: &RaceConfig) {
         match race.start {
-            StartMode::RandomGate => self.reset_race_random_gate(params, race),
+            StartMode::RandomGate => {
+                // A random number is drawn only when the mixture is switched on, so with the default (0) the
+                // stream of random starts is exactly what it always was.
+                let from_line = race.start_line_fraction > 0.0
+                    && self.rng.random::<f64>() < race.start_line_fraction;
+                if from_line {
+                    self.reset_race_start_line(params, race);
+                } else {
+                    self.reset_race_random_gate(params, race);
+                }
+            }
             StartMode::StartLine => self.reset_race_start_line(params, race),
         }
     }
@@ -510,6 +533,7 @@ pub fn test_race_config() -> RaceConfig {
         start_min_altitude: 0.5,
         line_distance: 3.0,
         line_position_noise: 0.0,
+        start_line_fraction: 0.0,
         weight_progress: 1.0,
         weight_gate: 2.5,
         weight_body_rate: 0.0002,
@@ -1321,6 +1345,81 @@ mod tests {
     }
 
     // ----- resets: evaluation -----
+
+    #[test]
+    fn with_no_start_line_fraction_training_resets_are_exactly_what_they_were_before() {
+        // The mixture is off by default, and then no random number is spent on choosing between the two kinds of start.
+        let (params, race) = (test_params(), test_race_config());
+        assert_eq!(race.start_line_fraction, 0.0);
+        let mut through_reset = Env::new(State::level_at(Vec3::ZERO, 1.0), 31);
+        let mut direct = Env::new(State::level_at(Vec3::ZERO, 1.0), 31);
+        for _ in 0..50 {
+            through_reset.reset_race(&params, &race);
+            direct.reset_race_random_gate(&params, &race);
+            assert_eq!(
+                (through_reset.state, through_reset.target_gate),
+                (direct.state, direct.target_gate)
+            );
+        }
+    }
+
+    #[test]
+    fn a_start_line_fraction_of_one_makes_every_training_reset_a_start_line_start() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.start_line_fraction = 1.0;
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 32);
+        for _ in 0..50 {
+            env.reset_race(&params, &race); // the mode is still RandomGate
+            assert_eq!(env.state.pos_w, Vec3::new(2.0, 0.0, 2.0)); // 3 m before gate 0 at (5, 0, 2)
+            assert_eq!(env.state.vel_w, Vec3::ZERO);
+            assert_eq!(env.target_gate, 0);
+        }
+    }
+
+    #[test]
+    fn a_start_line_fraction_mixes_about_that_share_of_start_line_starts_into_the_random_ones() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.start_line_fraction = 0.3;
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 33);
+        let mut from_line = 0;
+        let total = 4000;
+        for _ in 0..total {
+            env.reset_race(&params, &race);
+            // A random start has a random position and speed, so it is never exactly this one.
+            if env.state.pos_w == Vec3::new(2.0, 0.0, 2.0) && env.state.vel_w == Vec3::ZERO {
+                from_line += 1;
+            }
+        }
+        let share = f64::from(from_line) / f64::from(total);
+        assert!((0.27..=0.33).contains(&share), "share {share}");
+    }
+
+    #[test]
+    fn the_mixed_in_start_line_starts_use_the_start_line_noise_of_the_config() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.start_line_fraction = 1.0;
+        race.line_position_noise = 0.1;
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 34);
+        let mut moved = false;
+        for _ in 0..100 {
+            env.reset_race(&params, &race);
+            let offset = (env.state.pos_w - Vec3::new(2.0, 0.0, 2.0)).norm();
+            assert!(offset <= 0.1 + 1e-12);
+            moved |= offset > 1e-6;
+        }
+        assert!(moved);
+    }
+
+    #[test]
+    fn a_start_line_fraction_outside_zero_to_one_is_rejected() {
+        let params = test_params();
+        for bad in [-0.1, 1.5, f64::NAN, f64::INFINITY] {
+            let mut race = test_race_config();
+            race.start_line_fraction = bad;
+            let err = race.validate(&params).unwrap_err();
+            assert!(err.contains("start_line_fraction"), "{err}");
+        }
+    }
 
     #[test]
     fn the_start_line_is_at_rest_three_metres_before_gate_zero() {

@@ -25,7 +25,7 @@ import yaml
 
 from quadrace import ppo
 from quadrace.curriculum import StageEvaluator
-from quadrace.evaluate import with_opening_scale
+from quadrace.evaluate import with_opening_scale, with_overrides
 from quadrace.monitor import RaceMonitor
 from quadrace.vec_env import QuadVecEnv
 
@@ -73,6 +73,9 @@ def main() -> None:
     parser.add_argument("--live-view-every", type=float, default=15.0, help="seconds of wall-clock time between drawings")
     parser.add_argument("--opening-scale", type=float, default=None,
                         help="race only: scale every gate's opening (the curriculum: 2.0, 1.5, 1.0); default: the task file's")
+    parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                        help="override a value of the task file, e.g. reset.start_line_fraction=0.15 (repeat for several); "
+                             "the run's task.yaml records what was used")
     parser.add_argument("--init-from", type=Path, default=None,
                         help="start from this checkpoint's network and observation statistics (the previous curriculum stage)")
     parser.add_argument("--stage-goal", type=float, default=None,
@@ -107,6 +110,7 @@ def main() -> None:
     )
     num_envs = args.num_envs or cfg["env"]["num_envs"]
     drone_cfg, track_cfg = load_yaml(args.drone), load_yaml(args.task)
+    track_cfg = with_overrides(track_cfg, args.overrides)
     if track_cfg["task"] == "race":
         track_cfg = with_opening_scale(track_cfg, args.opening_scale)
     elif args.opening_scale is not None or args.stage_goal is not None:

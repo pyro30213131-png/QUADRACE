@@ -15,7 +15,7 @@ import yaml
 from helpers import CrashPolicy, GateChaser
 from quadrace import curriculum, ppo
 from quadrace.curriculum import StageEvaluator
-from quadrace.evaluate import with_opening_scale
+from quadrace.evaluate import with_opening_scale, with_overrides
 from quadrace.train import main as train_main
 from quadrace.vec_env import QuadVecEnv
 
@@ -68,6 +68,33 @@ def test_with_opening_scale_none_keeps_the_files_value_and_makes_a_copy(track_cf
 def test_with_opening_scale_rejects_a_scale_that_is_not_a_positive_number(track_cfg: dict, bad: float) -> None:
     with pytest.raises(ValueError, match="positive"):
         with_opening_scale(track_cfg, bad)
+
+
+def test_with_overrides_replaces_values_by_path_and_keeps_their_types(track_cfg: dict) -> None:
+    changed = with_overrides(track_cfg, ["reset.start_line_fraction=0.15", "reward.crash=7", "reset.start=start_line"])
+    assert changed["reset"]["start_line_fraction"] == 0.15 and isinstance(changed["reset"]["start_line_fraction"], float)
+    assert changed["reward"]["crash"] == 7 and isinstance(changed["reward"]["crash"], int)
+    assert changed["reset"]["start"] == "start_line"
+    assert track_cfg["reward"]["crash"] == 5.0 and track_cfg["reset"]["start"] == "random_gate"  # the original is untouched
+    assert with_overrides(track_cfg, []) == track_cfg
+
+
+@pytest.mark.parametrize(
+    ("override", "match"),
+    [("reset.start_line_fraction", "section.key=value"), ("resets.max_speed=3", "no 'resets'"),
+     ("reset.max_spead=3", "no 'max_spead'"), ("opening_scale.x=1", "no 'x'")],
+)
+def test_with_overrides_refuses_a_typo_instead_of_ignoring_it(track_cfg: dict, override: str, match: str) -> None:
+    with pytest.raises(ValueError, match=match):
+        with_overrides(track_cfg, [override])
+
+
+def test_the_training_script_applies_and_records_overrides(tmp_path: Path, monkeypatch) -> None:
+    folder = run_train(monkeypatch, tmp_path, "overridden", "--total-timesteps", str(16 * 64), "--set", "reset.max_speed=3.0",
+                       "--set", "reward.gate=4.0")
+    saved = yaml.safe_load((folder / "task.yaml").read_text())
+    assert saved["reset"]["max_speed"] == 3.0 and saved["reward"]["gate"] == 4.0
+    assert saved["reset"]["position_noise"] == 0.5  # what was not overridden is as in the file
 
 
 # --------------------------------------------------------------------------

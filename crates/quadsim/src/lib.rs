@@ -302,6 +302,7 @@ mod _quadsim {
             start_min_altitude: cfg.f64("reset", "min_altitude")?,
             line_distance: cfg.f64("reset", "start_line_distance")?,
             line_position_noise: cfg.f64("reset", "start_line_noise")?,
+            start_line_fraction: cfg.f64("reset", "start_line_fraction")?,
             weight_progress: cfg.f64("reward", "progress")?,
             weight_gate: cfg.f64("reward", "gate")?,
             weight_body_rate: cfg.f64("reward", "body_rate")?,

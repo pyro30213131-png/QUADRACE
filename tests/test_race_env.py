@@ -198,6 +198,7 @@ def test_the_starting_values_are_the_handoff_values(track_cfg: dict) -> None:
     assert (reset["min_fraction"], reset["max_fraction"]) == (0.1, 0.6)
     assert (reset["position_noise"], reset["yaw_noise"], reset["max_tilt"], reset["max_speed"]) == (0.5, 0.3, 0.2, 8.0)
     assert reset["start_line_distance"] == 3.0
+    assert reset["start_line_fraction"] == 0.0  # the handoff's training starts, unmixed
 
 
 # --------------------------------------------------------------------------
@@ -329,6 +330,8 @@ def broken(track_cfg: dict, change) -> dict:
         (lambda c: c.update(opening_scale=0.2), ValueError, "too small"),
         (lambda c: c["reset"].update(start="anywhere"), ValueError, "reset.start"),
         (lambda c: c["reset"].update(min_fraction=0.9), ValueError, "min_fraction"),
+        (lambda c: c["reset"].update(start_line_fraction=1.5), ValueError, "start_line_fraction"),
+        (lambda c: c["reset"].pop("start_line_fraction"), KeyError, "start_line_fraction"),
         (lambda c: c["episode"].update(max_seconds=0.0), ValueError, "max_seconds"),
         (lambda c: c["termination"].pop("bounds_margin"), KeyError, "bounds_margin"),
         (lambda c: c.pop("drone_radius"), KeyError, "drone_radius"),
@@ -372,6 +375,27 @@ def test_after_a_crash_an_evaluation_episode_restarts_at_the_start_line(drone_cf
             break
     assert terminated.all() and (info["termination_cause"] == 3).all()
     assert np.allclose(sim.get_state()[:, POS], start, atol=1e-12)
+
+
+def test_training_resets_can_mix_in_start_line_starts(drone_cfg: dict, track_cfg: dict) -> None:
+    track = RefTrack(track_cfg)
+    start = track.centres[0] - 3.0 * track.rotations[0][:, 0]
+    # All of them: every training reset is the start line (the mode is still random_gate).
+    all_line = broken(track_cfg, lambda c: c["reset"].update(start_line_fraction=1.0))
+    sim = make_sim(drone_cfg, all_line, n=20)
+    sim.reset(seed=1)
+    states = sim.get_state()
+    assert np.allclose(states[:, POS], start, atol=1e-12) and np.allclose(states[:, VEL], 0.0)
+    # Half: about half of the starts are the start line, the rest are the usual random ones.
+    half = broken(track_cfg, lambda c: c["reset"].update(start_line_fraction=0.5))
+    sim = make_sim(drone_cfg, half, n=2000)
+    sim.reset(seed=2)
+    at_line = np.isclose(sim.get_state()[:, POS], start, atol=1e-9).all(axis=1)
+    assert 0.45 < at_line.mean() < 0.55
+    # None (the file's value): not one of them is.
+    sim = make_sim(drone_cfg, track_cfg, n=2000)
+    sim.reset(seed=2)
+    assert not np.isclose(sim.get_state()[:, POS], start, atol=1e-9).all(axis=1).any()
 
 
 def test_training_episodes_start_between_gates_heading_for_the_target_gate(drone_cfg: dict, track_cfg: dict) -> None:

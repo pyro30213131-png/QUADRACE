@@ -39,6 +39,8 @@ reset:                         # how an episode starts
   # Evaluation starts (start_line):
   start_line_distance: 3.0     # m before gate 0, along its pass direction, at rest (the handoff's start)
   start_line_noise: 0.0        # m: shift the start by up to this far; 0 is the handoff's exact start
+  start_line_fraction: 0.0     # training only (random_gate): this share of resets start at rest before gate 0 instead.
+                               # 0 is the handoff's training starts. Milestone 5 tuning (docs/tuning-log.md).
   # Motors start at hover thrust; body rates start at zero.
 
 reward:                        # per policy step

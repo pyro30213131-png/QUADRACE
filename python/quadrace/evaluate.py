@@ -113,6 +113,27 @@ def with_opening_scale(track_cfg: dict, scale: float | None) -> dict:
     return cfg
 
 
+def with_overrides(task_cfg: dict, overrides: list[str]) -> dict:
+    """A copy of a task config with values replaced, each override written `section.key=value` (for example
+    `reset.start_line_fraction=0.15`). The value is read as YAML, so numbers stay numbers. The key must already
+    exist in the config, so a typo is an error and not a silent no-op."""
+    cfg = copy.deepcopy(task_cfg)
+    for text in overrides:
+        if "=" not in text:
+            raise ValueError(f"an override must look like section.key=value, got {text!r}")
+        path, value = text.split("=", 1)
+        node = cfg
+        keys = path.strip().split(".")
+        for key in keys[:-1]:
+            if not isinstance(node, dict) or key not in node:
+                raise ValueError(f"cannot override {path!r}: the config has no {key!r}")
+            node = node[key]
+        if not isinstance(node, dict) or keys[-1] not in node:
+            raise ValueError(f"cannot override {path!r}: the config has no {keys[-1]!r} there")
+        node[keys[-1]] = yaml.safe_load(value)
+    return cfg
+
+
 def evaluate_race(
     policy: ppo.Policy,
     drone_cfg: dict,
