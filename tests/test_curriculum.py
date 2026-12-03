@@ -193,7 +193,8 @@ def test_the_stage_stops_once_the_goal_is_met_on_enough_evaluations_in_a_row(dro
     lines = [json.loads(line) for line in (tmp_path / "evals.jsonl").read_text().splitlines()]
     assert [line.get("update") for line in lines] == [1, 2, 2]
     assert lines[0]["lap_rate"] == 1.0 and lines[0]["global_step"] == 1000 and lines[0]["best_lap_s"] > 0
-    assert lines[2]["goal_met"] is True and lines[2]["random_start"]["start"] == "random_gate"  # robustness, checked once
+    assert lines[2]["stop"] == "goal_met" and lines[2]["random_start"]["start"] == "random_gate"  # robustness, checked once
+    assert stage.stop_reason == "goal_met"
     assert stage.robustness["start"] == "random_gate"
     assert (tmp_path / "tb_eval").is_dir()
 
@@ -240,6 +241,131 @@ def test_the_stage_judges_at_the_openings_of_the_config_it_is_given(drone_cfg: d
 
 @pytest.mark.parametrize("bad", [{"every_updates": 0}, {"episodes": 0}, {"patience": 0}, {"goal": 0.0}, {"goal": 1.5}])
 def test_the_stage_evaluator_rejects_bad_settings(drone_cfg: dict, track_cfg: dict, tmp_path: Path, bad: dict) -> None:
+    with pytest.raises(ValueError):
+        StageEvaluator(drone_cfg, track_cfg, tmp_path, **bad)
+
+
+# --------------------------------------------------------------------------
+# The strict rule: random starts too, and noticing a stage that is stuck
+# --------------------------------------------------------------------------
+
+
+def scripted(monkeypatch, laps: list[float], randoms: list[float]) -> None:
+    """Make the stage evaluator see these results, one per evaluation: the first start-line evaluation gets
+    laps[0] and the first random-start evaluation randoms[0], and so on (the last value repeats)."""
+    calls = {"start_line": 0, "random_gate": 0}
+
+    def fake(policy, drone_cfg, track_cfg, episodes, seed, start, start_noise):
+        values = laps if start == "start_line" else randoms
+        value = values[min(calls[start], len(values) - 1)]
+        calls[start] += 1
+        result = fake_evaluation(start)
+        result["lap_completion_rate"] = value if start == "start_line" else None
+        result["three_gates_rate"] = value if start == "random_gate" else 1.0
+        return result
+
+    monkeypatch.setattr(curriculum, "evaluate_race", fake)
+
+
+def run_stage(stage: StageEvaluator, evaluations: int, metrics: dict | None = None) -> list[bool]:
+    """What the stage answers to each evaluation in turn, up to the first stop (real training stops there)."""
+    answers = []
+    for update in range(1, evaluations + 1):
+        answers.append(stage(update, {"global_step": update * 1000, **(metrics or {})}, None))
+        if answers[-1]:
+            break
+    return answers
+
+
+def strict_stage(drone_cfg: dict, track_cfg: dict, tmp_path: Path, **kwargs) -> StageEvaluator:
+    settings = {"every_updates": 1, "goal": 0.9, "random_goal": 0.9, "patience": 2, "verbose": False}
+    return StageEvaluator(drone_cfg, track_cfg, tmp_path, **{**settings, **kwargs})
+
+
+def test_with_a_random_goal_the_stage_needs_the_random_starts_too(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.5, 0.93, 0.95])  # laps are fine from the start; random starts catch up later
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path)
+    assert run_stage(stage, 3) == [False, False, True]  # evaluation 2 is the first good one, evaluation 3 the second
+    assert stage.goal_met and stage.stop_reason == "goal_met"
+    assert stage.robustness["three_gates_rate"] == 0.95  # the last random-start evaluation, not an extra one
+    stage.close()
+
+
+def test_a_bad_random_start_result_resets_the_streak(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.95, 0.5, 0.95, 0.95])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path)
+    assert run_stage(stage, 4) == [False, False, False, True]
+    stage.close()
+
+
+def test_good_random_starts_do_not_count_without_laps_from_the_start_line(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[0.5], randoms=[0.99])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path)
+    assert run_stage(stage, 5) == [False] * 5 and stage.stop_reason is None
+    stage.close()
+
+
+def test_a_stage_that_stops_improving_is_stopped_as_stalled_and_remembers_its_best(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.5, 0.6, 0.6, 0.6, 0.6, 0.6, 0.6])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path, stall_evals=3)
+    stops = run_stage(stage, 7)
+    assert stops == [False] * 4 + [True]  # at evaluation 5 the last 3 (0.6) beat the earlier best (0.6) by nothing
+    assert stage.stop_reason == "stalled"
+    assert stage.best["update"] == 2 and stage.best["score"] == 0.6
+    last = json.loads((tmp_path / "evals.jsonl").read_text().splitlines()[-1])
+    assert last["stop"] == "stalled" and last["best"]["update"] == 2
+    stage.close()
+
+
+def test_slow_but_steady_progress_is_not_a_stall(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.40 + 0.02 * i for i in range(12)])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path, stall_evals=3, random_goal=0.99)
+    assert run_stage(stage, 12) == [False] * 12 and stage.stop_reason is None  # +2 points per evaluation: 6 per window of 3
+    stage.close()
+
+
+def test_a_stage_whose_score_falls_far_below_its_best_is_stopped_as_collapsed(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.8, 0.3, 0.3, 0.3, 0.3])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path, collapse_evals=3)
+    assert run_stage(stage, 5) == [False, False, False, True]  # 0.3 is below half of 0.8 on evaluations 2, 3 and 4
+    assert stage.stop_reason == "collapsed" and stage.best["score"] == 0.8
+    stage.close()
+
+
+def test_one_bad_evaluation_is_not_a_collapse(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.8, 0.3, 0.8, 0.3, 0.8])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path, collapse_evals=2)
+    assert run_stage(stage, 5) == [False] * 5
+    stage.close()
+
+
+@pytest.mark.parametrize("bad_loss", [float("nan"), float("inf")])
+def test_a_loss_that_is_not_a_number_stops_the_stage_before_evaluating(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch, bad_loss: float) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[1.0])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path)
+    assert stage(1, {"global_step": 1, "policy_loss": bad_loss, "value_loss": 1.0, "approx_kl": 0.0}, None) is True
+    assert stage.stop_reason == "non_finite" and stage.history == []
+    stage.close()
+
+
+def test_the_best_evaluation_is_tracked_with_its_update(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.4, 0.7, 0.5, 0.6])
+    stage = strict_stage(drone_cfg, track_cfg, tmp_path, random_goal=0.99)
+    run_stage(stage, 4)
+    assert stage.best["update"] == 2 and stage.best["score"] == 0.7 and stage.best["lap_rate"] == 1.0
+    stage.close()
+
+
+def test_without_a_random_goal_the_score_is_the_lap_rate(drone_cfg: dict, track_cfg: dict, tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[0.2, 0.9, 0.5], randoms=[0.1])
+    stage = StageEvaluator(drone_cfg, track_cfg, tmp_path, every_updates=1, goal=1.0, patience=5, verbose=False)
+    run_stage(stage, 3)
+    assert stage.best["update"] == 2 and stage.best["score"] == 0.9 and stage.history[0]["random_start_3_gates_rate"] is None
+    stage.close()
+
+
+@pytest.mark.parametrize("bad", [{"random_goal": 0.0}, {"random_goal": 1.2}, {"stall_evals": 0}, {"collapse_evals": 0}])
+def test_the_strict_rule_rejects_bad_settings(drone_cfg: dict, track_cfg: dict, tmp_path: Path, bad: dict) -> None:
     with pytest.raises(ValueError):
         StageEvaluator(drone_cfg, track_cfg, tmp_path, **bad)
 
@@ -295,3 +421,35 @@ def test_the_opening_scale_and_the_stage_goal_are_refused_for_hover(tmp_path: Pa
         monkeypatch.setattr("sys.argv", ["train", "--task", hover, "--runs-dir", str(tmp_path), "--num-envs", "16", *option])
         with pytest.raises(SystemExit, match="race task"):
             train_main()
+
+
+def test_the_training_script_stops_a_stuck_stage_and_keeps_every_evaluated_policy(tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.4])  # random starts never improve
+    folder = run_train(
+        monkeypatch, tmp_path, "stuck", "--total-timesteps", str(16 * 64 * 20), "--opening-scale", "1.0", "--stage-goal", "0.9",
+        "--stage-random-goal", "0.9", "--stall-evals", "2", "--eval-every", "1",
+    )
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["stage_stop_reason"] == "stalled" and summary["stage_goal_met"] is False
+    assert summary["updates"] == 3  # evaluations 1, 2, 3: at the third the window shows nothing new, long before the budget of 20
+    assert summary["stage_random_goal"] == 0.9 and summary["stage_best"]["update"] == 1
+    # The default checkpoint cadence in a stage is the evaluation cadence, so the best policy exists on disk.
+    assert (folder / f"checkpoint_{summary['stage_best']['update']:06d}.pt").is_file()
+    assert len(list(folder.glob("checkpoint_*.pt"))) == 3
+
+
+def test_a_stage_with_a_random_goal_finishes_when_both_goals_hold(tmp_path: Path, monkeypatch) -> None:
+    scripted(monkeypatch, laps=[1.0], randoms=[0.5, 0.95, 0.95])
+    folder = run_train(
+        monkeypatch, tmp_path, "strict", "--total-timesteps", str(16 * 64 * 20), "--opening-scale", "1.0", "--stage-goal", "0.9",
+        "--stage-random-goal", "0.9", "--eval-every", "1",
+    )
+    summary = json.loads((folder / "summary.json").read_text())
+    assert summary["stage_goal_met"] is True and summary["stage_stop_reason"] == "goal_met" and summary["updates"] == 3
+
+
+@pytest.mark.parametrize("option", [["--stage-random-goal", "0.9"], ["--stall-evals", "5"], ["--collapse-evals", "5"]])
+def test_the_strict_options_need_a_stage_goal(tmp_path: Path, monkeypatch, option: list[str]) -> None:
+    monkeypatch.setattr("sys.argv", ["train", "--task", str(TRACK), "--runs-dir", str(tmp_path), "--num-envs", "16", *option])
+    with pytest.raises(SystemExit, match="--stage-goal"):
+        train_main()

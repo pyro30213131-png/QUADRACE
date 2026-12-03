@@ -78,6 +78,15 @@ def main() -> None:
                              "episodes complete a lap on --stage-patience evaluations in a row (the handoff's curriculum uses 0.90)")
     parser.add_argument("--stage-patience", type=int, default=2)
     parser.add_argument("--eval-every", type=int, default=20, help="with --stage-goal: evaluate every this many updates")
+    parser.add_argument("--stage-random-goal", type=float, default=None,
+                        help="with --stage-goal: ALSO require this share of 200 random-start episodes to pass 3 gates in a row "
+                             "(laps from the start line alone are a weak test: the same lap flown 200 times)")
+    parser.add_argument("--stall-evals", type=int, default=None,
+                        help="with --stage-goal: stop, saying 'stalled', if the best score of the last N evaluations is not "
+                             "--min-gain better than before them")
+    parser.add_argument("--min-gain", type=float, default=0.01)
+    parser.add_argument("--collapse-evals", type=int, default=None,
+                        help="with --stage-goal: stop, saying 'collapsed', if the score stays below half of its best for N evaluations")
     args = parser.parse_args()
 
     cfg = load_yaml(args.config)
@@ -89,7 +98,8 @@ def main() -> None:
             "device": args.device,
             "learning_rate": args.learning_rate,
             "ent_coef": args.ent_coef,
-            "save_every_updates": args.save_every,
+            # In a curriculum stage every evaluated policy is kept, so the best one can always be found again.
+            "save_every_updates": args.save_every if args.save_every is not None or args.stage_goal is None else args.eval_every,
         },
     )
     num_envs = args.num_envs or cfg["env"]["num_envs"]
@@ -98,6 +108,9 @@ def main() -> None:
         track_cfg = with_opening_scale(track_cfg, args.opening_scale)
     elif args.opening_scale is not None or args.stage_goal is not None:
         raise SystemExit("--opening-scale and --stage-goal are for the race task")
+    stage_only = (args.stage_random_goal, args.stall_evals, args.collapse_evals)
+    if args.stage_goal is None and any(option is not None for option in stage_only):
+        raise SystemExit("--stage-random-goal, --stall-evals and --collapse-evals need --stage-goal")
 
     run_name = args.run_name or f"{track_cfg['task']}-seed{config.seed}-{time.strftime('%Y%m%d-%H%M%S')}"
     run_dir = args.runs_dir / run_name
@@ -129,7 +142,8 @@ def main() -> None:
     stage = None
     if args.stage_goal is not None:
         stage = StageEvaluator(drone_cfg, track_cfg, run_dir, every_updates=args.eval_every, goal=args.stage_goal,
-                               patience=args.stage_patience)
+                               patience=args.stage_patience, random_goal=args.stage_random_goal,
+                               stall_evals=args.stall_evals, min_gain=args.min_gain, collapse_evals=args.collapse_evals)
     hooks = [hook for hook in (live, stage) if hook is not None]
 
     def on_update(update: int, metrics: dict, policy: ppo.Policy) -> bool:
@@ -157,7 +171,10 @@ def main() -> None:
         "opening_scale": track_cfg.get("opening_scale"),
         "init_from": None if args.init_from is None else str(args.init_from),
         "stage_goal": args.stage_goal,
+        "stage_random_goal": args.stage_random_goal,
         "stage_goal_met": None if stage is None else stage.goal_met,
+        "stage_stop_reason": None if stage is None else stage.stop_reason,
+        "stage_best": None if stage is None else stage.best,
     }
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     checkpoints = sorted(run_dir.glob("checkpoint_*.pt"))
@@ -165,7 +182,13 @@ def main() -> None:
           f"final mean return {last['ep_return_mean']:.1f}, mean episode length {last['ep_length_mean']:.0f}")
     print(f"last checkpoint: {checkpoints[-1]}")
     if stage is not None:
-        print(f"stage goal ({args.stage_goal:.0%} laps at {track_cfg['opening_scale']}x): {'MET' if stage.goal_met else 'NOT met'}")
+        wanted = f"{args.stage_goal:.0%} laps" + (f" and {args.stage_random_goal:.0%} of random starts passing 3 gates" if args.stage_random_goal else "")
+        print(f"stage goal ({wanted} at {track_cfg['opening_scale']}x): {'MET' if stage.goal_met else 'NOT met'}"
+              f" (stop reason: {stage.stop_reason or 'the training budget ran out'})")
+        if stage.best is not None:
+            best_file = run_dir / f"checkpoint_{stage.best['update']:06d}.pt"
+            print(f"best evaluation: update {stage.best['update']}, score {stage.best['score']:.1%}"
+                  + (f", checkpoint {best_file}" if best_file.exists() else " (no checkpoint saved at that update)"))
     scale_option = f" --opening-scale {args.opening_scale}" if args.opening_scale is not None else ""
     print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{scale_option}")
 
