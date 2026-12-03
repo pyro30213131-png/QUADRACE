@@ -37,6 +37,7 @@ cargo fmt --check                                  # Rust format check
 cargo bench -p quadsim                             # simulator benchmark
 python -m quadrace.train --config configs/ppo.yaml # train hover (ask first if over 1 hour)
 python -m quadrace.train --task configs/track_fig8.yaml --run-name race1 [--live-view]   # train racing; --live-view streams to Rerun
+python -m quadrace.train --task configs/track_fig8.yaml --opening-scale 1.5 --init-from <path> --stage-goal 0.90 --stage-random-goal 0.90 --ent-coef 0.01   # one curriculum stage (docs/milestone-5.md)
 python -m quadrace.evaluate --checkpoint <path>    # 200-episode hover evaluation
 python -m quadrace.evaluate --checkpoint <path> --task configs/track_fig8.yaml   # race evaluation (3 gates in a row, laps)
 python -m quadrace.race_viz --checkpoint <path> --rerun   # watch a racing policy: top-down PNG, Rerun replay
@@ -50,7 +51,7 @@ Run the single-test form while iterating. Run the full suites before reporting a
 ## Key folders
 
 - `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (state, hover task), `race.rs` (racing task: obs, reward, ends, resets), `batch.rs` (rayon), `lib.rs` (PyO3 API).
-- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `replay_progress.py`, `baseline.py` (the last two: milestone 8).
+- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `curriculum.py` (curriculum stage rule), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `replay_progress.py`, `baseline.py` (the last two: milestone 8).
 - `configs/`: every physical constant and hyperparameter, as YAML.
 - `tests/`: parity and environment tests. `docs/`: status, milestone pages, tuning log.
 - `data/external/`: owner-supplied files. Never committed.

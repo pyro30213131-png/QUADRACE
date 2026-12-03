@@ -54,3 +54,23 @@ Settings used for the racing runs that pass the exit test (`docs/milestone-4.md`
 | Training budget (`--total-timesteps`) | 10,000,000 (76 updates, the `ppo.yaml` default) | 19,922,944 (152 updates, run with `--total-timesteps 20000000`) | Chosen before the first race run, as twice the hover default, not after looking at a failure. All three seeds (1, 2, 3) pass the exit test (200 of 200 from the start line; 185 to 193 of 200 from random starts). An earlier trial with the default seed and the same settings gave 200 of 200 too. |
 
 Nothing else was changed from the handoff's values: no reward term, PPO setting or hyperparameter. Reward term shares at the end of training (per step, seed 1): progress +0.25, gate bonus +0.12, rate penalty -0.004, action penalty -0.002, crash about 0 (4% of episodes end in a frame hit).
+
+## 2026-12-03: curriculum and robust training (milestone 5)
+
+Settings of the final recipe (`docs/milestone-5.md`): **the handoff's values, except the entropy bonus.** Reward weights, network (2 x 256 tanh), discount, GAE lambda, clip range, learning rate 3e-4, minibatches, epochs and the reset ranges are all unchanged. Stages start from the previous stage's policy (`--init-from`), with a fresh optimizer and learning-rate schedule.
+
+| Change | Before | After | Reason and result |
+| --- | --- | --- | --- |
+| Entropy bonus, 1.5x stage | 0.001 | **0.01** | With 0.001 the action noise shrank from 0.61 to about 0.1 and PPO stopped finding corrections for off-line starts: random starts passed 3 gates only 62% of the time and a strict run stalled at 83.5% then drifted to 55 to 70%. With 0.01 the stage was met in 15 to 21M steps on all three seeds (random starts 93.3%, 96.1%, 94.9% on a fresh seed). |
+| Entropy bonus, 1.0x stage | 0.001 | **0.003** | 0.01 at 1.0x did not work (random starts 74 to 88%; the action noise grew from 0.39 to 1.46, past the point where clipped actions make it matter). 0.003 met the stage in 31 to 89M steps on all three seeds (random starts 92.2%, 91.9%, 91.7%). Found on seed 1, applied unchanged to seeds 2 and 3. |
+| Stage rule (how a stage ends) | start-line laps >= 90% (95% at 1.0x), two evaluations in a row | the same **and** >= 90% of random starts passing 3 gates in a row, on two evaluations in a row; also stops when stalled, collapsed or non-finite | The start line is one lap flown 200 times; the first round passed it in minutes with 62 to 68% on random starts. Added as a stricter bar than the handoff, so that the policy is robust before milestone 7. |
+| Stage budget | n/a (fixed budget per run) | until the goal is met, capped at 100M (1.5x) or 150M (1.0x) steps | Stages stop themselves; the cap is only a limit. |
+
+Tried and not kept (all seed 1):
+
+- **600M-step budget, handoff settings (1.5x):** stalled after 10 min; random starts peaked at 83.5%, then fell. Showed the problem.
+- **100M budget so the learning rate decays (E1, 1.5x):** about 55% after four evaluations, stopped early by me. The learning rate was not the lever.
+- **Entropy 0.01 with the action noise capped at 0.5 (E4, `--log-std-max -0.7`, 1.0x):** 82 to 92%, never 90% twice in a row, stopped early by me. The option stays in the code (default off).
+- **Built, not needed:** `reset.start_line_fraction` (training starts at rest before gate 0), default 0.
+
+Not changed, but considered: failure-weighted choice of the gate to start from (the same few gates fail most); the observation (the handoff fixes it, so it would need approval); the drone constants (they define the task).
