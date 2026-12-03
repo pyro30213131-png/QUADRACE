@@ -326,6 +326,47 @@ def test_apply_update_changes_the_parameters() -> None:
     assert any(not torch.equal(b, p) for b, p in zip(before, agent.critic.parameters(), strict=True))
 
 
+def push_noise_up(agent: ppo.Agent) -> torch.Tensor:
+    """A loss whose gradient makes the action noise grow, like a strong entropy bonus does."""
+    return -agent.log_std.sum() * 10.0
+
+
+def test_the_action_noise_keeps_growing_without_a_limit() -> None:
+    agent = ppo.Agent(3, 2, None, (8,), -0.5)
+    optimizer = torch.optim.SGD(agent.parameters(), lr=0.1)
+    for _ in range(20):
+        ppo.apply_update(agent, optimizer, push_noise_up(agent), max_grad_norm=100.0)
+    assert float(agent.log_std.max()) > 1.0  # grew well past -0.5
+
+
+def test_log_std_max_stops_the_action_noise_at_the_limit_and_does_not_hold_it_back_below() -> None:
+    agent = ppo.Agent(3, 2, None, (8,), -0.5)
+    optimizer = torch.optim.SGD(agent.parameters(), lr=0.1)
+    for _ in range(20):
+        ppo.apply_update(agent, optimizer, push_noise_up(agent), max_grad_norm=100.0, log_std_max=-0.2)
+    assert float(agent.log_std.max()) == pytest.approx(-0.2) and float(agent.log_std.min()) == pytest.approx(-0.2)
+    # Below the limit nothing changes: one small step moves it exactly as it would without a limit.
+    free, capped = ppo.Agent(3, 2, None, (8,), -0.5), ppo.Agent(3, 2, None, (8,), -0.5)
+    for agent, limit in ((free, None), (capped, 5.0)):
+        ppo.apply_update(agent, torch.optim.SGD(agent.parameters(), lr=0.01), push_noise_up(agent), 100.0, limit)
+    assert torch.equal(free.log_std, capped.log_std)
+
+
+def test_log_std_max_is_ignored_for_discrete_actions_which_have_no_noise_parameter() -> None:
+    agent = ppo.Agent(3, 1, 4, (8,), -0.5)  # four choices
+    optimizer = torch.optim.SGD(agent.parameters(), lr=0.1)
+    ppo.apply_update(agent, optimizer, agent.value(torch.ones(4, 3)).sum(), max_grad_norm=1.0, log_std_max=-1.0)  # no error
+
+
+def test_a_training_run_with_log_std_max_never_lets_the_noise_pass_it() -> None:
+    env = ConstantEnv(4, length=5, ending="terminated")
+    config = tiny_config(total_timesteps=4 * 32 * 40, ent_coef=1.0, log_std_max=-0.3)  # a huge entropy bonus
+    result = ppo.train(env, config)
+    assert float(result.policy.agent.log_std.max()) <= -0.3 + 1e-6
+    unlimited = ppo.train(ConstantEnv(4, length=5, ending="terminated"), tiny_config(total_timesteps=4 * 32 * 40, ent_coef=1.0))
+    assert float(unlimited.policy.agent.log_std.max()) > -0.3  # without the limit it does go past it
+
+
 # --------------------------------------------------------------------------
 # Running statistics
 # --------------------------------------------------------------------------

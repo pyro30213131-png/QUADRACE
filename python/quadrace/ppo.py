@@ -71,6 +71,10 @@ class PPOConfig:
     max_grad_norm: float = 1.0
     hidden_sizes: tuple[int, ...] = (256, 256)
     init_log_std: float = -0.5  # continuous actions only
+    # Upper limit on the log standard deviation of the action noise (None: no limit). A strong entropy bonus
+    # keeps the policy exploring, but actions are clipped to [-1, 1], so once the noise is large nothing in the
+    # reward pushes back and it grows without bound; the limit stops that (docs/tuning-log.md, milestone 5).
+    log_std_max: float | None = None
     normalize_obs: bool = True
     normalize_reward: bool = False
     clip_obs: float = 10.0
@@ -371,17 +375,27 @@ def ppo_loss(
     return loss, logged
 
 
-def apply_update(agent: Agent, optimizer: torch.optim.Optimizer, loss: torch.Tensor, max_grad_norm: float) -> float:
+def apply_update(
+    agent: Agent,
+    optimizer: torch.optim.Optimizer,
+    loss: torch.Tensor,
+    max_grad_norm: float,
+    log_std_max: float | None = None,
+) -> float:
     """One gradient step: compute gradients of `loss`, rescale them if their combined size
     exceeds `max_grad_norm`, and step the optimizer. Returns the gradient size before rescaling.
 
     The rescaling stops one unusually large gradient (a rare, extreme batch) from throwing the
-    networks far off course.
+    networks far off course. If `log_std_max` is given, the action noise's log standard deviation is
+    kept at or below it after the step.
     """
     optimizer.zero_grad()
     loss.backward()
     grad_norm = nn.utils.clip_grad_norm_(agent.parameters(), max_grad_norm)
     optimizer.step()
+    if log_std_max is not None and agent.log_std is not None:
+        with torch.no_grad():
+            agent.log_std.clamp_(max=log_std_max)
     return float(grad_norm)
 
 
@@ -716,7 +730,7 @@ def train(
                     new_log_prob, flat_logprobs[idx], flat_advantages[idx], new_value, flat_returns[idx], entropy, config
                 )
 
-                apply_update(agent, optimizer, loss, config.max_grad_norm)
+                apply_update(agent, optimizer, loss, config.max_grad_norm, config.log_std_max)
 
                 for name, value in logged.items():
                     stats[name].append(value)

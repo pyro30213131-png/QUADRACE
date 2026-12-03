@@ -63,6 +63,8 @@ def main() -> None:
     parser.add_argument("--device", default=None, help="auto, cpu or cuda")
     parser.add_argument("--learning-rate", type=float, default=None)
     parser.add_argument("--ent-coef", type=float, default=None)
+    parser.add_argument("--log-std-max", type=float, default=None,
+                        help="upper limit on the log standard deviation of the action noise (e.g. -0.7 for a noise of at most 0.5)")
     parser.add_argument("--save-every", type=int, default=None, help="checkpoint every this many updates")
     parser.add_argument("--live-view", action="store_true",
                         help="race only: open a Rerun viewer and stream the current policy flying, now and then")
@@ -98,6 +100,7 @@ def main() -> None:
             "device": args.device,
             "learning_rate": args.learning_rate,
             "ent_coef": args.ent_coef,
+            "log_std_max": args.log_std_max,
             # In a curriculum stage every evaluated policy is kept, so the best one can always be found again.
             "save_every_updates": args.save_every if args.save_every is not None or args.stage_goal is None else args.eval_every,
         },
