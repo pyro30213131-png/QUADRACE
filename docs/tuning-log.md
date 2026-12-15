@@ -74,3 +74,18 @@ Tried and not kept (all seed 1):
 - **Built, not needed:** `reset.start_line_fraction` (training starts at rest before gate 0), default 0.
 
 Not changed, but considered: failure-weighted choice of the gate to start from (the same few gates fail most); the observation (the handoff fixes it, so it would need approval); the drone constants (they define the task).
+
+## 2026-12-15: Split-S (milestone 6)
+
+Settings of the final recipe (`docs/milestone-6.md`): **the handoff's values, except the entropy bonus and one reset setting.** Reward weights, network, discount, GAE lambda, clip range, learning rate 3e-4, minibatches and epochs are unchanged. The drone is `configs/drone_swift.yaml` (the sourced values are in `docs/STATUS.md`, "Swift drone values"), the track is `configs/track_split_s.yaml`, and each seed starts from its own figure-8 policy at 1.0x (`--init-from`), with a fresh optimizer and learning-rate schedule.
+
+| Change | Before | After | Reason and result |
+| --- | --- | --- | --- |
+| Entropy bonus | 0.001 | **0.01** | The value that worked for milestone 5's 1.5x stage, taken up front, not searched for. It worked on the first run on seed 1, and unchanged on seeds 2 and 3. |
+| `reset.start_line_fraction` (share of training starts at rest before gate 1) | 0 | **0.2** | Run A (seed 1, fraction 0) reached 100% laps and 92.5% random starts at update 160, then at updates 200 and 240 every one of the 200 start-line episodes ended in a frame hit at gate 1, while random starts stayed at 93.5% to 94%. The policy had never trained from rest, so its one start-line trajectory was luck and flipped. With 0.2, run B met the stage on seed 1, and unchanged on seeds 2 and 3 (both parts of the goal on two evaluations in a row, after 2 to 4.5 minutes). |
+| Evaluation of random starts | included the training mix | **always the handoff's plain starts** (`evaluate_race` sets `start_line_fraction` to 0) | So the random-start rate means the same thing whatever mix a run trained with. A test fails without the line. |
+| Gate scale cap | handoff: cap so the frames of gates 4 and 5 never overlap | **capped at 1.0, never widened** | The authors' own sizes (opening 1.45 m, frame 0.3 m) already overlap by 7 cm at scale 1.0; clearing them would mean 0.95, smaller than the real track. See `docs/milestone-6.md`. |
+
+Tried and not kept: **run A** above (stopped by me at update 240 of 762, with its evidence kept in `runs/m6_s1_A`, not committed).
+
+Not changed, and not needed so far: the rate limits (10, 10, 4 rad/s, no public source), the reward weights, the observation, the curriculum (there is none on this track: it trains at the real size from the start).

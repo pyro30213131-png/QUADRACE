@@ -38,6 +38,7 @@ cargo bench -p quadsim                             # simulator benchmark
 python -m quadrace.train --config configs/ppo.yaml # train hover (ask first if over 1 hour)
 python -m quadrace.train --task configs/track_fig8.yaml --run-name race1 [--live-view]   # train racing; --live-view streams to Rerun
 python -m quadrace.train --task configs/track_fig8.yaml --opening-scale 1.5 --init-from <path> --stage-goal 0.90 --stage-random-goal 0.90 --ent-coef 0.01   # one curriculum stage (docs/milestone-5.md)
+python -m quadrace.train --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --init-from <path> --stage-goal 0.90 --stage-random-goal 0.90 --ent-coef 0.01 --set reset.start_line_fraction=0.2   # Split-S (docs/milestone-6.md); evaluate and race_viz also need --drone configs/drone_swift.yaml
 python -m quadrace.evaluate --checkpoint <path>    # 200-episode hover evaluation
 python -m quadrace.evaluate --checkpoint <path> --task configs/track_fig8.yaml   # race evaluation (3 gates in a row, laps)
 python -m quadrace.race_viz --checkpoint <path> --rerun   # watch a racing policy: top-down PNG, Rerun replay
