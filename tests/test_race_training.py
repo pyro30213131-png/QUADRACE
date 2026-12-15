@@ -109,6 +109,20 @@ def test_evaluation_from_the_training_starts_has_no_lap_statistics(drone_cfg: di
     assert result["three_gates_rate"] > 0.8  # a slow chaser from the random starts: mostly fine, not always (8 m/s starts)
 
 
+def test_random_start_evaluation_ignores_the_training_mix_of_at_rest_starts(drone_cfg: dict, track_cfg: dict) -> None:
+    # Training may mix at-rest starts into its random starts (reset.start_line_fraction); the evaluation's
+    # random starts must stay the handoff's plain ones, or the number would not be comparable between runs.
+    chaser = GateChaser(drone_cfg, speed=4.0)
+    plain = evaluate_race(chaser, drone_cfg, track_cfg, episodes=12, seed=4, start="random_gate")
+    all_mixed = {**track_cfg, "reset": {**track_cfg["reset"], "start_line_fraction": 1.0}}
+    mixed = evaluate_race(chaser, drone_cfg, all_mixed, episodes=12, seed=4, start="random_gate")
+    assert mixed == plain
+    # ... and the training task itself does use the mix (so the two configs really differ).
+    env_plain = QuadVecEnv(12, drone_cfg, track_cfg, seed=4)
+    env_mixed = QuadVecEnv(12, drone_cfg, all_mixed, seed=4)
+    assert not np.allclose(env_plain.reset(seed=4), env_mixed.reset(seed=4))
+
+
 def test_the_evaluation_rejects_an_unknown_start(drone_cfg: dict, track_cfg: dict) -> None:
     with pytest.raises(ValueError, match="start"):
         evaluate_race(CrashPolicy(), drone_cfg, track_cfg, episodes=2, start="anywhere")

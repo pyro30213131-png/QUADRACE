@@ -160,6 +160,9 @@ def evaluate_race(
     cfg = copy.deepcopy(track_cfg)
     cfg["reset"]["start"] = start
     cfg["reset"]["start_line_noise"] = start_noise
+    # Training may mix at-rest starts into its random-gate starts (reset.start_line_fraction). The
+    # evaluation's random starts are always the handoff's plain ones, so the number stays comparable.
+    cfg["reset"]["start_line_fraction"] = 0.0
     env = QuadVecEnv(episodes, drone_cfg, cfg, seed=seed)
     num_gates = int(env.sim.num_gates)
     obs = env.reset(seed=seed)
