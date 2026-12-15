@@ -197,7 +197,10 @@ def main() -> None:
             print(f"best evaluation: update {stage.best['update']}, score {stage.best['score']:.1%}"
                   + (f", checkpoint {best_file}" if best_file.exists() else " (no checkpoint saved at that update)"))
     scale_option = f" --opening-scale {args.opening_scale}" if args.opening_scale is not None else ""
-    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{scale_option}")
+    # evaluate.py defaults to configs/drone.yaml: a run trained on another drone must say so, or the hint
+    # would score it on the wrong drone.
+    drone_option = f" --drone {args.drone}" if args.drone.resolve() != (REPO_ROOT / "configs" / "drone.yaml").resolve() else ""
+    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{drone_option}{scale_option}")
 
 
 if __name__ == "__main__":

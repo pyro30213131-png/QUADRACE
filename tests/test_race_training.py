@@ -342,3 +342,27 @@ def test_the_training_script_runs_on_the_race_task_and_saves_what_a_run_needs(tm
     assert "reward_terms/gate_bonus" in last and "race/speed_mean" in last
     policy, _ = ppo.load_checkpoint(next(run.glob("checkpoint_*.pt")))
     assert policy.act(np.zeros((1, 43), np.float32)).shape == (1, 4)
+
+
+def train_and_read_the_evaluate_hint(tmp_path: Path, monkeypatch, capsys, extra: list[str]) -> str:
+    argv = [
+        "train", "--task", str(REPO_ROOT / "configs" / "track_split_s.yaml"), "--run-name", "tiny",
+        "--runs-dir", str(tmp_path), "--num-envs", "16", "--total-timesteps", str(16 * 64), "--device", "cpu", *extra,
+    ]
+    monkeypatch.setattr("sys.argv", argv)
+    train_main()
+    hints = [line for line in capsys.readouterr().out.splitlines() if line.startswith("evaluate it with:")]
+    assert len(hints) == 1
+    return hints[0]
+
+
+def test_the_evaluate_hint_names_the_drone_when_it_is_not_the_default(tmp_path: Path, monkeypatch, capsys) -> None:
+    # evaluate.py defaults to configs/drone.yaml; a Split-S policy scored on it would get the wrong drone.
+    swift = REPO_ROOT / "configs" / "drone_swift.yaml"
+    hint = train_and_read_the_evaluate_hint(tmp_path, monkeypatch, capsys, ["--drone", str(swift)])
+    assert f"--drone {swift}" in hint
+
+
+def test_the_evaluate_hint_leaves_out_the_drone_when_it_is_the_default(tmp_path: Path, monkeypatch, capsys) -> None:
+    hint = train_and_read_the_evaluate_hint(tmp_path, monkeypatch, capsys, [])
+    assert "--drone" not in hint
