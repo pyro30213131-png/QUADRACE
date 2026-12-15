@@ -4,7 +4,7 @@ Last updated: 2026-12-15.
 
 ## Current milestone
 
-**Milestone 6 (Split-S): done locally, not pushed, so CI has not run on it yet.** The exit test is met on three training seeds. Milestone 5 is done, pushed on 2026-12-15 and green (CI run #9: `windows-latest` 351 s, `ubuntu-latest` 237 s); milestones 0 to 4 are done with CI green. Milestone 7 (robustness) has not been started, per the session protocol; it waits for the owner's go.
+**Milestone 6 (Split-S): done, pushed on 2026-12-15, CI green (run #10 on `7ac43b5`: `windows-latest` 434 s, `ubuntu-latest` 246 s).** The exit test is met on three training seeds. Milestone 5 is done, pushed and green (run #9); milestones 0 to 4 are done with CI green. Milestone 7 (robustness) has not been started, per the session protocol; it waits for the owner's go.
 
 Milestone 6 exit test (handoff section 10): at least 90% lap completion with nominal physics on the Split-S, with the Swift drone (`configs/drone_swift.yaml`, values decided 2026-12-15, see Decisions).
 
@@ -15,7 +15,7 @@ Milestone 6 exit test (handoff section 10): at least 90% lap completion with nom
 | Evaluation on a fresh seed (30000) | Laps from the start line **200 / 200 on every seed** (need 90%), also from the exact start; lap 5.40, 5.70, 5.54 s (best), up to 20.9 m/s; 3 gates in a row from 1,000 random starts **94.2%, 96.3%, 96.5%**; survive 30 s from random starts 93.9%, 96.0%, 96.3%. |
 | Independent NumPy recount of the passes | Agrees exactly (38, 36, 37 passes in 30 s, no frame hits or misses). Worst pass 0.545 m (**seed 1, gate 5**, limit 0.575 m), 0.149 m, 0.300 m; lowest altitude 0.37, 0.47, 0.55 m. |
 | Exit test | **Met.** 200 of 200 laps on every seed (need 90%), and my stricter bar (90% of random starts) too. |
-| CI green on these commits (handoff rule 9) | **Not yet.** Waits for a push (the owner decides when). |
+| CI green on these commits (handoff rule 9) | **Yes.** Pushed 2026-12-15 (`24114d2..7ac43b5`, 7 commits); run #10 green on both systems. |
 
 What went wrong on the way, in `docs/milestone-6.md`: run A (no at-rest starts in training) reached 100% laps and 92.5% random starts, then every start-line episode hit gate 1 at updates 200 and 240; I stopped it and mixed at-rest starts into training (`start_line_fraction` 0.2, built in milestone 5), which fixed it on all three seeds. Full training runs used so far: 4 (limit 10). Caveats that could flatter the numbers are listed in the milestone page ("What this does and does not show"): the start line is one lap flown 200 times, the simulation is nominal (no drag, delay or noise: milestone 7), the drone's dynamics are partly approximate, and the gate size is the authors' code default (zero-shot at 1.0 m openings the random starts fall to 46% to 64%).
 
@@ -23,7 +23,7 @@ Milestone 5 stays done (`docs/milestone-5.md`), and so do milestones 3 and 4.
 
 ## Owner actions (what only you can do)
 
-1. **Decide whether to push.** Milestone 5 is on GitHub and green. The milestone 6 commits and the STATUS commits after it are local (`git log origin/main..HEAD`); CI should be green on both systems before milestone 6 counts as finished (handoff rule 9).
+1. **Nothing pending on the push.** Milestones 5 and 6 are on GitHub and CI is green. The commit that records this STATUS update is local until you say push.
 2. **Approve one sentence for the handoff** (the reading of "opening 1.0 m" is now backed by evidence, 2026-12-15): the Swift authors' own code (`gate.py`, Zenodo record 7955278) builds a gate with its corners at `size / 2` from the centre, `size = 1.45`, and a 0.3 m border outside that. So "opening" is the full inner side and `h = opening / 2`, as I implemented (`h = 0.5 m` at 1.0x). The handoff defines `h` as half the opening, so nothing changes in the code. If you agree, I would add this sentence to the figure-8 gate line of `AGENT_HANDOFF.md` and bump it to 1.3: "Opening is the full inner side length of the square, so `h = opening / 2`." I have not edited the handoff. (If it had meant `h = 1.0 m`, the gates would be twice as wide, i.e. easier than what was tested.)
 3. **Look at it.** `.venv\Scripts\rerun.exe runs\renders\m6_split_s_seed1.rrd` opens the Rerun replay of the Split-S (seed 1); `runs\renders\m5_strict_1.0x.rrd` is the figure-8 at 1.0x. Say go when you want milestone 7.
 4. **Gate frames of gates 4 and 5 (a deviation from the handoff, your call).** The handoff says to cap the curriculum so their frames never overlap; with the authors' own sizes they already overlap by 7 cm at scale 1.0 (clearing them needs scale 0.95, a smaller gate than the real track's). I capped the scale at 1.0 and never widened. Say if you want the literal rule (0.95, which would need a retrain). Details in `docs/milestone-6.md`, "Choices worth knowing", item 3.

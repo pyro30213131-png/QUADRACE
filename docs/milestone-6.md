@@ -1,6 +1,6 @@
 # Milestone 6: the Split-S track
 
-> **Milestone 6 is done locally: on three training seeds, the policy completes a lap of the Swift paper's Split-S track from the start line in 200 of 200 evaluation episodes (the requirement is 90%), in 5.40 to 5.70 s, and passes 3 gates in a row from 94.2% to 96.5% of 1,000 random starts.** Each seed needed 2 to 4.5 minutes of training, starting from its own figure-8 policy. The commits are not pushed yet, so CI has not run on them. See `docs/STATUS.md`.
+> **Milestone 6 is done and pushed (CI run #10 green on Windows and Ubuntu): on three training seeds, the policy completes a lap of the Swift paper's Split-S track from the start line in 200 of 200 evaluation episodes (the requirement is 90%), in 5.40 to 5.70 s, and passes 3 gates in a row from 94.2% to 96.5% of 1,000 random starts.** Each seed needed 2 to 4.5 minutes of training, starting from its own figure-8 policy. See `docs/STATUS.md`.
 
 Exit test (handoff section 10): at least 90% lap completion with nominal physics on the Split-S. The handoff suggests trying to fine-tune the figure-8 policy first; that is what worked.
 
@@ -105,7 +105,6 @@ python -m quadrace.race_viz --checkpoint <checkpoint> --task configs\track_split
 
 ## Not verified, or not done
 
-- **CI on these commits** has not run (not pushed).
 - **The real gate sizes and the drone's collision size** are unknown (code defaults and the handoff's 0.15 m sphere); if the drone's footprint is bigger than that sphere, the windows are narrower, and seed 1's gate 5 pass (3 cm of margin) would fail.
 - **Drag, delay, noise, randomized physics and the baseline** are milestones 7 and 8; the added-action-noise table is only a stand-in.
 - **Why seed 1 passes gate 5 so close to the edge** while seed 2 is centred was not investigated.
