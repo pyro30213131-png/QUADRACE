@@ -1,0 +1,61 @@
+# configs/drone_swift.yaml
+#
+# The drone for the Split-S track (milestone 6): the same structure as drone.yaml, with the values
+# that have a published source changed. Decided by the owner on 2026-12-15 (docs/STATUS.md,
+# "Swift drone values"). Each value below says where it comes from.
+#
+#   SOURCED
+#     mass                 0.87 kg    Swift paper (Kaufmann et al., Nature 620, 982-987, 2023), Methods:
+#                                     the vehicle weighs 870 g.
+#     thrust_max           8.75 N     The same paragraph: maximum static thrust of about 35 N for the
+#                                     whole drone. 35 / 4 = 8.75 N per motor is DERIVED by me, on the
+#                                     assumption that the four motors are equal.
+#     time_constant        0.0391 s   Agilicious paper (Foehn et al., arXiv 2307.06100): "motor time
+#                                     constant of 39.1 ms". The Swift drone is "based on" Agilicious
+#                                     but is a different build (870 g and 35 N, against about 750 g
+#                                     and 38 N), so this is a close neighbour's number, not Swift's own.
+#
+#   APPROXIMATE (no public source gives them; the same numbers as drone.yaml, which are the
+#   handoff's starting values for a 5-inch racing quad). Do not quote them as Swift's.
+#     inertia_diag, arm_length, yaw_torque_coeff, max_rates, rate_gain_kp, drag
+#
+# Units: SI (metres, kilograms, seconds, newtons), angles in radians.
+# Every physical constant lives in a config like this one, never in code.
+
+# World (conventions, handoff section 6). Gravity acts along world -z.
+world:
+  gravity: 9.81            # m/s^2
+
+# Timing (handoff section 7). Physics and the rate loop run at physics_hz;
+# the policy acts at policy_hz, so there are physics_hz / policy_hz = 10 substeps per action.
+timing:
+  physics_hz: 500
+  policy_hz: 50
+
+# Rigid body
+body:
+  mass: 0.87               # kg. SOURCED: Swift paper
+  inertia_diag: [0.0025, 0.0021, 0.0043]   # kg m^2, (Jxx, Jyy, Jzz). APPROXIMATE (no source)
+  arm_length: 0.15         # m, centre to motor; each motor sits at d = arm_length / sqrt(2) on x and y. APPROXIMATE (no source)
+
+# Motors
+motors:
+  thrust_min: 0.0          # N per motor
+  thrust_max: 8.75         # N per motor. DERIVED: Swift paper's 35 N total / 4
+  time_constant: 0.0391    # s, first-order lag (tau_m). SOURCED: Agilicious paper (neighbouring build)
+  yaw_torque_coeff: 0.02   # m, kappa: yaw torque per newton of thrust. APPROXIMATE (no source)
+
+# Body-rate limits used by the action mapping (omega_cmd = a[1:4] * max_rates).
+# APPROXIMATE (no source). Raised only as a logged tuning change (docs/tuning-log.md) if the
+# Split-S needs it.
+limits:
+  max_rates: [10.0, 10.0, 4.0]   # rad/s (roll, pitch, yaw)
+
+# Rate controller (our own design, not Swift's Betaflight gains, which are not published)
+controller:
+  rate_gain_kp: [20.0, 20.0, 10.0]   # 1/s (roll, pitch, yaw)
+
+# Linear drag. Off until the robustness milestone (7). APPROXIMATE (no source)
+drag:
+  enabled: false
+  linear: [0.3, 0.3, 0.3]  # N s/m per axis (diagonal of D)

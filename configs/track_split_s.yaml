@@ -1,0 +1,103 @@
+# configs/track_split_s.yaml
+#
+# The Split-S track and task (handoff section 8): the seven gates of the Swift paper's track, flown in
+# list order and then around again. Pass this file (read with yaml.safe_load) as `track_cfg` to
+# `quadsim.QuadSim`, together with configs/drone_swift.yaml.
+#
+# WHERE THE NUMBERS COME FROM
+#   Gate positions and orientations: copied unchanged from the authors' file
+#     racing_data/3_quadrotor_racing_code/quadrotor_racing/params/track.yaml
+#   in the Swift supplementary data, Zenodo record 7955278 (https://doi.org/10.5281/zenodo.7955278),
+#   licence CC BY 4.0. Citation: Kaufmann, E., Bauersfeld, L., Loquercio, A., Muller, M., Koltun, V.
+#   and Scaramuzza, D., "Champion-level drone racing using deep reinforcement learning",
+#   Nature 620, 982-987 (2023). tests/test_split_s_track.py checks this file against the original
+#   whenever data/external/track.yaml is present.
+#   Orientation: the quaternion (w, x, y, z) that turns the gate frame into the world frame, exactly as
+#   in the original (`rotation`). All seven are rotations about world z (yaw only); the yaw of each is
+#   in the comment. The gate frame is x along the pass direction, y left, z up, as in the authors'
+#   gate.py (a gate is passed when the drone is on its +x side).
+#   Gate size: NOT in track.yaml. opening 1.45 m (the inner side of the square) and frame_width 0.3 m
+#   are the defaults in the authors' gate.py (class Gate, size=1.45, w_border=0.3). They are code
+#   defaults, not numbers the paper states.
+#
+# FRAME OVERLAP OF GATES 4 AND 5 (handoff section 8, curriculum: "cap the scale so the frames of
+# gates 4 and 5 never overlap"). The two gates are 1.98 m apart (z = 3.40 and 1.42) and each frame
+# reaches opening/2 + frame_width = 0.725 + 0.3 = 1.025 m from its centre, so at scale 1.0 the frames
+# overlap by 7 cm, and they would overlap more at any larger scale. The curriculum is therefore capped
+# at scale 1.0 (never widened), and the 7 cm is a property of the authors' defaults, reported in
+# docs/milestone-6.md. The openings themselves do not overlap (their edges are 0.53 m apart, and the
+# passable windows, which allow for the drone's radius, 0.83 m apart), so a crossing cannot pass both gates.
+#
+# The other values are the same starting values as configs/track_fig8.yaml. Units: SI (metres,
+# seconds, radians). Reward and reset numbers may be tuned; every change goes in docs/tuning-log.md.
+
+task: race
+
+drone_radius: 0.15             # m: the drone is a sphere of this radius for gate crossings (not stated by Swift)
+opening_scale: 1.0             # every gate's opening is multiplied by this (capped at 1.0 on this track, see above)
+
+episode:
+  max_seconds: 30.0            # cut off (truncated, cause 6) after this long: 1500 policy steps
+  no_gate_seconds: 6.0         # cut off (truncated, cause 5) after this long without passing a gate
+
+termination:                   # these end the episode (terminated)
+  min_altitude: 0.1            # m: below this the drone has hit the ground (cause 3)
+  max_altitude: 8.0            # m: above this the drone is out of bounds (cause 4); Swift's volume is 8 m high
+  bounds_margin: 5.0           # m: further than this outside the box around the gates, in x and y (cause 4)
+
+reset:                         # how an episode starts
+  start: random_gate           # random_gate (training) or start_line (evaluation: rest, 3 m before gate 0)
+  # Training starts (random_gate): spawn between the previous gate and the target gate ...
+  min_fraction: 0.1            # ... this far along the straight line between their centres,
+  max_fraction: 0.6            # ... up to this far (fraction of the way)
+  stacked_gate_distance: 2.0   # m: two gates closer than this horizontally are "stacked" (gates 4 and 5)
+  stacked_beyond_min: 0.5      # m: stacked gates: spawn this far beyond the previous gate along its pass direction ...
+  stacked_beyond_max: 2.0      # m: ... up to this far
+  position_noise: 0.5          # m: then move the spawn point by up to this far, in a random direction
+  yaw_noise: 0.3               # rad: yaw is the direction of travel plus or minus up to this
+  max_tilt: 0.2                # rad: start tilted up to this far from level, in a random direction
+  max_speed: 8.0               # m/s: start moving toward the target gate at up to this speed
+  min_altitude: 0.5            # m: never spawn lower than this
+  # Evaluation starts (start_line):
+  start_line_distance: 3.0     # m before gate 0, along its pass direction, at rest (the handoff's start)
+  start_line_noise: 0.0        # m: shift the start by up to this far; 0 is the handoff's exact start
+  start_line_fraction: 0.0     # training only (random_gate): this share of resets start at rest before gate 0 instead.
+  # Motors start at hover thrust; body rates start at zero.
+
+reward:                        # per policy step
+  progress: 1.0                # per metre closer to the target gate than on the previous step
+  gate: 2.5                    # per gate passed
+  body_rate: 0.0002            # penalty per (rad/s)^2 of body rate
+  action_change: 0.002         # penalty per squared change of the action since the last step
+  crash: 5.0                   # penalty, once, when the episode terminates (frame hit, missed gate, ground, out of bounds)
+
+# Gate frame: x along the pass direction, y left, z up. `orientation` is (w, x, y, z).
+gates:
+  - position: [-0.6, -0.86, 3.68]       # Gate1 in the original file
+    orientation: [0.9848078, 0.0, 0.0, -0.1736482]   # yaw -20 deg
+    opening: 1.45
+    frame_width: 0.3
+  - position: [9.0, 6.45, 1.05]         # Gate2
+    orientation: [1.0, 0.0, 0.0, 0.0]   # yaw 0 deg
+    opening: 1.45
+    frame_width: 0.3
+  - position: [8.85, -3.8, 1.05]        # Gate3
+    orientation: [0.4226183, 0.0, 0.0, -0.9063078]   # yaw -130 deg
+    opening: 1.45
+    frame_width: 0.3
+  - position: [-4.3, -5.6, 3.4]         # Gate4 (the upper gate of the Split-S pair)
+    orientation: [0.0, 0.0, 0.0, -1.0]  # yaw -180 deg: faces -x
+    opening: 1.45
+    frame_width: 0.3
+  - position: [-4.3, -5.6, 1.42]        # Gate5 (the lower gate of the pair: same x and y as gate 4)
+    orientation: [1.0, 0.0, 0.0, 0.0]   # yaw 0 deg: faces +x
+    opening: 1.45
+    frame_width: 0.3
+  - position: [4.5, -0.45, 1.05]        # Gate6
+    orientation: [0.7660444, 0.0, 0.0, 0.6427876]   # yaw 80 deg
+    opening: 1.45
+    frame_width: 0.3
+  - position: [-1.95, 6.81, 1.05]       # Gate7
+    orientation: [0.258819, 0.0, 0.0, -0.9659258]   # yaw -150 deg
+    opening: 1.45
+    frame_width: 0.3
