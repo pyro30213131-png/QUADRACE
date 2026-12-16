@@ -30,7 +30,7 @@ There is no module-level state; every function takes what it needs and returns n
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -302,15 +302,20 @@ def physics_substep(
     thrust_cmd: float,
     omega_cmd_b: np.ndarray,
     dt: float,
+    controller_params: DroneParams | None = None,
 ) -> np.ndarray:
     """One physics substep (handoff section 7, steps 1 to 6). Returns a new 17-value state.
 
     thrust_cmd is the collective thrust T_cmd in newtons; omega_cmd_b the commanded body rates
     in rad/s. Unlike `policy_step`, nothing here limits those commands, so tests can ask for
     more than the motors can deliver.
+
+    `params` is the drone as it really is. `controller_params` is the drone as the onboard rate
+    controller believes it to be (its inertia and gains); by default the two are the same. They
+    differ in milestone 7, where the real drone is randomized and the controller is not told.
     """
     omega_b = state[RATES]
-    tau_des_b = rate_controller(params, omega_b, omega_cmd_b)  # step 1
+    tau_des_b = rate_controller(params if controller_params is None else controller_params, omega_b, omega_cmd_b)  # step 1
     f_cmd = allocate(params, thrust_cmd, tau_des_b)  # steps 2 and 3
     f = motor_lag(state[THRUST], f_cmd, dt, params.motor_time_constant)  # step 4
     new_state = rk4_step(params, state, f, dt)  # step 5, uses the lagged thrusts
@@ -355,6 +360,79 @@ def policy_step(params: DroneParams, state: np.ndarray, action: np.ndarray) -> n
     dt = 1.0 / params.physics_hz
     for _ in range(substeps_per_action(params)):
         state = physics_substep(params, state, thrust_cmd, omega_cmd_b, dt)
+    validate_state(state)
+    return state
+
+
+# --------------------------------------------------------------------------
+# Milestone 7: a drone that differs from the one the controller expects, and a delayed action
+# --------------------------------------------------------------------------
+
+
+def randomized_params(
+    nominal: DroneParams,
+    mass: float = 1.0,
+    inertia: float = 1.0,
+    thrust_max: float = 1.0,
+    time_constant: float = 1.0,
+    drag: float | None = None,
+) -> DroneParams:
+    """The drone of one randomized episode: the nominal one with some values multiplied.
+
+    Each argument is the factor the episode drew (1.0 leaves the value alone): `inertia` multiplies
+    all three diagonal entries, `thrust_max` the motors' maximum thrust. `drag` is a factor on the
+    nominal `drag_linear`; giving it (even 0.0) switches drag on, leaving it as None keeps the
+    nominal setting. Arm length, yaw torque coefficient, rate limits, gains and gravity never change.
+    """
+    changes: dict = {
+        "mass": nominal.mass * mass,
+        "inertia_diag_b": nominal.inertia_diag_b * inertia,
+        "thrust_max": nominal.thrust_max * thrust_max,
+        "motor_time_constant": nominal.motor_time_constant * time_constant,
+    }
+    if drag is not None:
+        changes["drag_enabled"] = True
+        changes["drag_linear"] = nominal.drag_linear * drag
+    return replace(nominal, **changes)
+
+
+def policy_step_delayed(
+    nominal: DroneParams,
+    actual: DroneParams,
+    state: np.ndarray,
+    action: np.ndarray,
+    previous_actions: np.ndarray,
+    delay_substeps: int,
+) -> np.ndarray:
+    """One 50 Hz policy step in which the commands reach the drone `delay_substeps` physics substeps late.
+
+    Physics substep k (0 to 9) of this step flies on the command that was given at substep
+    k - delay_substeps: this step's action once k >= delay_substeps, the previous policy step's action
+    for the delay_substeps substeps before that, and the one before it beyond a full policy step.
+    `previous_actions` has shape (2, 4): the previous action and the one before it. Delays up to two
+    policy steps (40 ms at 50 Hz) are supported.
+
+    The action mapping (thrust and rate commands) uses `nominal`, the drone as the controller
+    believes it; the physics uses `actual`; and so does the thrust clamp, because that is the motors'
+    real limit. With `actual` equal to `nominal` and a delay of 0 this is exactly `policy_step`.
+    """
+    state = np.asarray(state, dtype=np.float64)
+    validate_state(state)
+    substeps = substeps_per_action(nominal)
+    if not 0 <= delay_substeps <= 2 * substeps:
+        raise ValueError(f"delay_substeps must be between 0 and {2 * substeps}, got {delay_substeps}")
+    previous_actions = np.asarray(previous_actions, dtype=np.float64)
+    if previous_actions.shape != (2, 4):
+        raise ValueError(f"previous_actions must have shape (2, 4), got {previous_actions.shape}")
+    commands = [
+        action_to_commands(nominal, a) for a in (action, previous_actions[0], previous_actions[1])
+    ]  # (thrust, rates) of: this step's action, the previous one, the one before
+    dt = 1.0 / nominal.physics_hz
+    for k in range(substeps):
+        late_by = delay_substeps - k  # how many substeps old the command in force is
+        which = 0 if late_by <= 0 else 1 if late_by <= substeps else 2
+        thrust_cmd, omega_cmd_b = commands[which]
+        state = physics_substep(actual, state, thrust_cmd, omega_cmd_b, dt, controller_params=nominal)
     validate_state(state)
     return state
 
