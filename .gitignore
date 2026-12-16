@@ -20,6 +20,9 @@ runs/
 *.rrd
 data/external/
 
+# The owner's private results reference: kept in the repo folder, never committed
+docs/results-reference.md
+
 # Editors and OS
 .vscode/
 .idea/
