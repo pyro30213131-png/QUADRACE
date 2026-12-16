@@ -21,6 +21,7 @@ use crate::dynamics::{State, policy_step};
 use crate::math::{Quat, Vec3};
 use crate::params::DroneParams;
 use crate::race::{RACE_OBS_DIM, RaceConfig};
+use crate::randomize::Perturbation;
 
 /// Number of values in the hover observation (handoff section 8).
 pub const HOVER_OBS_DIM: usize = 22;
@@ -52,7 +53,8 @@ pub const CAUSE_TIME_LIMIT: u8 = 6; // the time limit ran out (truncation)
 #[derive(Clone, Debug)]
 pub enum Task {
     Hover(HoverConfig),
-    Race(RaceConfig),
+    /// Boxed because a race task's settings are much larger than a hover task's.
+    Race(Box<RaceConfig>),
 }
 
 impl Task {
@@ -209,6 +211,12 @@ pub struct Env {
     prev_distance: f64,               // hover: distance to the target before the latest step
     pub(crate) target_gate: usize,    // race: the gate to fly through next
     pub(crate) steps_since_gate: u32, // race: policy steps since the last gate was passed
+    /// Race: how this episode's drone, command delay and gates differ from the configured ones
+    /// (milestone 7). `Perturbation::nominal()` until a reset draws one, and always when randomization is off.
+    pub(crate) perturbation: Perturbation,
+    /// Race: the actions given on the previous policy step and the one before it, for the command delay.
+    /// Refilled with hover at the first step of every episode.
+    pub(crate) delay_history: [[f64; 4]; 2],
     pub out: StepOut,
 }
 
@@ -232,6 +240,8 @@ impl Env {
             prev_distance: 0.0,
             target_gate: 0,
             steps_since_gate: 0,
+            perturbation: Perturbation::nominal(),
+            delay_history: [[0.0; 4]; 2],
             out: StepOut::zeroed(),
         }
     }

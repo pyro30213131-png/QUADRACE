@@ -181,7 +181,24 @@ pub fn physics_substep(
     omega_cmd_b: Vec3,
     dt: f64,
 ) -> State {
-    let tau_des_b = rate_controller(params, state.omega_b, omega_cmd_b); // step 1
+    physics_substep_with_controller(params, params, state, thrust_cmd, omega_cmd_b, dt)
+}
+
+/// The same substep for a drone that is not the one its rate controller expects (milestone 7).
+///
+/// `params` is the drone as it really is: it drives the thrust clamp (the motors' real limit), the
+/// motor lag and the rigid body. `controller_params` is the drone as the onboard rate controller
+/// believes it to be, and only step 1 uses it (its inertia and gains). `physics_substep` is this
+/// with the two the same.
+pub fn physics_substep_with_controller(
+    params: &DroneParams,
+    controller_params: &DroneParams,
+    state: &State,
+    thrust_cmd: f64,
+    omega_cmd_b: Vec3,
+    dt: f64,
+) -> State {
+    let tau_des_b = rate_controller(controller_params, state.omega_b, omega_cmd_b); // step 1
     let f_cmd = allocate(params, thrust_cmd, tau_des_b); // steps 2 and 3
     let lagged = State {
         thrust: motor_lag(&state.thrust, &f_cmd, dt, params.motor_time_constant), // step 4

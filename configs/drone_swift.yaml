@@ -55,7 +55,8 @@ limits:
 controller:
   rate_gain_kp: [20.0, 20.0, 10.0]   # 1/s (roll, pitch, yaw)
 
-# Linear drag. Off until the robustness milestone (7). APPROXIMATE (no source)
+# Linear drag. Off here; milestone 7 switches it on per episode through `randomization.drag_max` in the track file
+# (drag = `linear` times a draw from 0 to 2). APPROXIMATE (no source)
 drag:
   enabled: false
   linear: [0.3, 0.3, 0.3]  # N s/m per axis (diagonal of D)

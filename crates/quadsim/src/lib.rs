@@ -21,6 +21,7 @@ pub mod math;
 pub mod motors;
 pub mod params;
 pub mod race;
+pub mod randomize;
 pub mod track;
 
 use numpy::ndarray::{Array1, ArrayView1};
@@ -52,15 +53,19 @@ mod _quadsim {
     use crate::math::{Quat, Vec3};
     use crate::params::DroneParams;
     use crate::race::{RaceConfig, StartMode};
+    use crate::randomize::Randomization;
     use crate::track::{Gate, Track};
     use numpy::{
-        IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
-        PyUntypedArrayMethods,
+        IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1,
+        PyReadonlyArray2, PyUntypedArrayMethods,
     };
     use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
     use pyo3::prelude::*;
     use pyo3::types::{PyDict, PyList, PyTuple};
     use std::borrow::Cow;
+
+    /// What `episode_physics` returns: the per-drone factors and the per-gate shifts.
+    type EpisodePhysics<'py> = (Bound<'py, PyArray2<f64>>, Bound<'py, PyArray3<f64>>);
 
     /// Add two 1-D float64 NumPy arrays and return a new float64 array.
     ///
@@ -185,7 +190,7 @@ mod _quadsim {
             .map_err(|_| PyTypeError::new_err("track_cfg: 'task' must be a string"))?;
         match task.as_str() {
             "hover" => Ok(Task::Hover(hover_from_dict(dict)?)),
-            "race" => Ok(Task::Race(race_from_dict(dict)?)),
+            "race" => Ok(Task::Race(Box::new(race_from_dict(dict)?))),
             other => Err(PyValueError::new_err(format!(
                 "track_cfg: task '{other}' is unknown (expected 'hover' or 'race')"
             ))),
@@ -303,11 +308,47 @@ mod _quadsim {
             line_distance: cfg.f64("reset", "start_line_distance")?,
             line_position_noise: cfg.f64("reset", "start_line_noise")?,
             start_line_fraction: cfg.f64("reset", "start_line_fraction")?,
+            randomization: randomization_from_dict(dict)?,
             weight_progress: cfg.f64("reward", "progress")?,
             weight_gate: cfg.f64("reward", "gate")?,
             weight_body_rate: cfg.f64("reward", "body_rate")?,
             weight_action_change: cfg.f64("reward", "action_change")?,
             crash_penalty: cfg.f64("reward", "crash")?,
+        })
+    }
+
+    /// Build the domain randomization settings (milestone 7) from the optional `randomization`
+    /// section of a track config. Without the section everything is off. Every range is multiplied by
+    /// the section's `scale` (0 off, 1 the handoff's training width, 1.5 the held-out width), except
+    /// `gates_visible`, which is a switch. `drag_max` is a factor on the drone's nominal drag,
+    /// `delay_max_ms` is in milliseconds and the noise values are standard deviations.
+    fn randomization_from_dict(dict: &Bound<'_, PyDict>) -> PyResult<Randomization> {
+        if dict.get_item("randomization")?.is_none() {
+            return Ok(Randomization::off());
+        }
+        let cfg = Cfg {
+            dict,
+            label: "track_cfg",
+        };
+        let scale = cfg.f64("randomization", "scale")?;
+        if !(scale.is_finite() && scale >= 0.0) {
+            return Err(PyValueError::new_err(format!(
+                "track_cfg: randomization.scale must be a number >= 0, got {scale}"
+            )));
+        }
+        let widened = |key: &str| -> PyResult<f64> { Ok(cfg.f64("randomization", key)? * scale) };
+        Ok(Randomization {
+            mass: widened("mass")?,
+            inertia: widened("inertia")?,
+            thrust_max: widened("thrust_max")?,
+            time_constant: widened("time_constant")?,
+            drag_max: widened("drag_max")?,
+            delay_max_s: widened("delay_max_ms")? / 1000.0,
+            gate_shift: widened("gate_shift")?,
+            gates_visible: cfg.bool("randomization", "gates_visible")?,
+            noise_velocity: widened("noise_velocity")?,
+            noise_rates: widened("noise_rates")?,
+            noise_corners: widened("noise_corners")?,
         })
     }
 
@@ -580,6 +621,41 @@ mod _quadsim {
             py.detach(|| batch.step(&flat))
                 .map_err(PyValueError::new_err)?;
             self.batch.check_states().map_err(PyValueError::new_err)
+        }
+
+        /// How each drone's current episode differs from the configured drone and track (race task
+        /// with domain randomization; with it off every row is nominal). Returns `(scales, shifts)`:
+        ///
+        /// - `scales`, float64 `[num_envs, 6]`: the factors on mass, inertia, maximum thrust and motor
+        ///   time constant, then the factor on the nominal drag (`nan` when drag is not randomized, so
+        ///   the configured drag setting applies), then the action delay in physics substeps.
+        /// - `shifts`, float64 `[num_envs, num_gates, 3]`: how far each gate really is from the
+        ///   configured one, in the world frame, metres.
+        ///
+        /// `set_state` does not draw a new episode, so these stay those of the last `reset` or of the
+        /// episode that last restarted by itself.
+        fn episode_physics<'py>(&self, py: Python<'py>) -> PyResult<EpisodePhysics<'py>> {
+            let gates = match self.batch.task() {
+                Some(Task::Race(race)) => race.track.len(),
+                _ => {
+                    return Err(PyValueError::new_err(
+                        "episode_physics needs a race task: build the QuadSim with a race track_cfg",
+                    ));
+                }
+            };
+            let n = self.batch.num_envs();
+            let scales = PyArray2::<f64>::zeros(py, [n, 6], false);
+            let shifts = PyArray3::<f64>::zeros(py, [n, gates, 3], false);
+            {
+                let (mut w_scales, mut w_shifts) = (scales.readwrite(), shifts.readwrite());
+                self.batch
+                    .write_episode_physics(
+                        w_scales.as_slice_mut().map_err(not_contiguous_error)?,
+                        w_shifts.as_slice_mut().map_err(not_contiguous_error)?,
+                    )
+                    .map_err(PyValueError::new_err)?;
+            }
+            Ok((scales, shifts))
         }
 
         /// The full 17-value state of every drone, as a new float64 array of shape `[num_envs, 17]`:

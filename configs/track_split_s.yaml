@@ -71,6 +71,28 @@ reward:                        # per policy step
   action_change: 0.002         # penalty per squared change of the action since the last step
   crash: 5.0                   # penalty, once, when the episode terminates (frame hit, missed gate, ground, out of bounds)
 
+# Domain randomization and observation noise (milestone 7, handoff section 8). Everything here is drawn
+# afresh at the start of every episode, inside the simulator. `scale` multiplies every range below:
+#   0    off. The simulation is exactly the nominal one of milestone 6 (the default, so nothing changes
+#        unless a run asks for it).
+#   1    the handoff's training ranges.
+#   1.5  the held-out ranges (every range 1.5 times as wide; drag 0 to 3 times, delay 0 to 30 ms).
+# Switch it on the command line with `--set randomization.scale=1.0`. What each value does is in
+# docs/milestone-7.md. Not randomized: arm length, yaw torque coefficient, rate limits, rate gains, gravity.
+randomization:
+  scale: 0.0
+  mass: 0.10                   # +- fraction of the mass
+  inertia: 0.10                # +- fraction of the inertia (one factor for all three axes)
+  thrust_max: 0.10             # +- fraction of the motors' maximum thrust (their real limit; the action scale stays nominal)
+  time_constant: 0.20          # +- fraction of the motor time constant
+  drag_max: 2.0                # drag = the drone file's drag.linear times a draw from 0 to this; switches drag on
+  delay_max_ms: 20.0           # the delay of the commands is a draw from 0 to this, in whole physics substeps (2 ms)
+  gate_shift: 0.10             # m: each gate really stands up to this far from its place in this file, along each axis
+  gates_visible: false         # false: the policy still sees the gates where this file puts them (a map error)
+  noise_velocity: 0.05         # m/s: standard deviation of the noise on the observed velocity (new every policy step)
+  noise_rates: 0.02            # rad/s: ... on the observed body rates
+  noise_corners: 0.02          # m: ... on every coordinate of every observed gate corner
+
 # Gate frame: x along the pass direction, y left, z up. `orientation` is (w, x, y, z).
 gates:
   - position: [-0.6, -0.86, 3.68]       # Gate1 in the original file

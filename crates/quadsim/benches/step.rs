@@ -16,6 +16,7 @@ use _quadsim::env::Task;
 use _quadsim::math::{Quat, Vec3};
 use _quadsim::params::DroneParams;
 use _quadsim::race::{RaceConfig, StartMode};
+use _quadsim::randomize::Randomization;
 use _quadsim::track::{Gate, Track};
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use std::f64::consts::PI;
@@ -144,6 +145,7 @@ fn bench_race_config() -> RaceConfig {
         line_distance: 3.0,
         line_position_noise: 0.0,
         start_line_fraction: 0.0,
+        randomization: Randomization::off(),
         weight_progress: 1.0,
         weight_gate: 2.5,
         weight_body_rate: 0.0002,
@@ -163,7 +165,7 @@ fn race_task(c: &mut Criterion) {
     let actions = action_sets(n);
     group.throughput(Throughput::Elements(n as u64));
     for threads in [1_usize, 16] {
-        let task = Task::Race(bench_race_config());
+        let task = Task::Race(Box::new(bench_race_config()));
         let mut batch = Batch::with_task(n, bench_params(), task, 1, Some(threads)).unwrap();
         let obs_dim = batch.obs_dim().unwrap();
         let mut first_obs = vec![0.0_f32; n * obs_dim];

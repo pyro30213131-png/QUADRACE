@@ -20,13 +20,14 @@ use std::f64::consts::TAU;
 
 use rand::RngExt;
 
-use crate::dynamics::{State, action_to_commands, physics_substep};
+use crate::dynamics::{State, action_to_commands, physics_substep_with_controller};
 use crate::env::{
     CAUSE_ALTITUDE, CAUSE_FRAME_HIT, CAUSE_MISSED_GATE, CAUSE_NO_GATE, CAUSE_NONE,
     CAUSE_OUT_OF_BOUNDS, CAUSE_TIME_LIMIT, Env, NUM_REWARD_TERMS, uniform_in_ball,
 };
 use crate::math::{Quat, Vec3};
 use crate::params::DroneParams;
+use crate::randomize::{Perturbation, Randomization, add_noise, hover_action};
 use crate::track::{GateEvent, Track};
 
 /// Number of values in the racing observation (handoff section 8).
@@ -79,6 +80,10 @@ pub struct RaceConfig {
     /// not change either). Random starts almost never begin at rest, so without this the policy hardly
     /// practises the start of a lap.
     pub start_line_fraction: f64,
+
+    /// Milestone 7: what is randomized at the start of every episode, and the observation noise
+    /// (`Randomization::off()` keeps the nominal simulation exactly).
+    pub randomization: Randomization,
 
     pub weight_progress: f64, // reward per metre closer to the target gate
     pub weight_gate: f64,     // reward per gate passed
@@ -180,6 +185,7 @@ impl RaceConfig {
         if self.track.len() > usize::from(u8::MAX) {
             return Err("track_cfg: a track can have at most 255 gates".to_string());
         }
+        self.randomization.validate(params, self.track.len())?;
         Ok(())
     }
 }
@@ -190,6 +196,12 @@ impl Env {
     /// Start a new racing episode (handoff section 8, "Resets"), and write its first observation
     /// into `out.obs`.
     pub fn reset_race(&mut self, params: &DroneParams, race: &RaceConfig) {
+        // This episode's drone, delay and gate positions (milestone 7). Nothing is drawn for a range of 0,
+        // so with randomization off the random numbers below are exactly what they always were.
+        self.perturbation =
+            Perturbation::sample(&mut self.rng, &race.randomization, params, race.track.len());
+        let actual = self.perturbation.apply(params); // the drone the episode starts with (its hover thrust)
+        let params = &actual;
         match race.start {
             StartMode::RandomGate => {
                 // A random number is drawn only when the mixture is switched on, so with the default (0) the
@@ -295,13 +307,31 @@ impl Env {
         self.steps = 0;
         self.steps_since_gate = 0;
         self.prev_action = [0.0; 4];
-        let obs = race_observation(
+        let obs = self.observe(race);
+        self.out.obs[..RACE_OBS_DIM].copy_from_slice(&obs);
+    }
+
+    /// What the policy sees now: the exact observation, with the episode's observation noise added.
+    /// The noise is new every call. With `gates_visible` off the corners are those of the configured
+    /// gates, even if this episode's gates were moved (a map error); with it on they are the real ones.
+    fn observe(&mut self, race: &RaceConfig) -> [f32; RACE_OBS_DIM] {
+        let seen_shifts: &[Vec3] = if race.randomization.gates_visible {
+            &self.perturbation.gate_shift_w
+        } else {
+            &[]
+        };
+        let mut obs = race_observation(
             &self.state,
             &race.track,
             self.target_gate,
             &self.prev_action,
+            seen_shifts,
         );
-        self.out.obs[..RACE_OBS_DIM].copy_from_slice(&obs);
+        let ranges = &race.randomization;
+        add_noise(&mut obs[0..3], ranges.noise_velocity, &mut self.rng); // velocity, body frame
+        add_noise(&mut obs[12..15], ranges.noise_rates, &mut self.rng); // body rates
+        add_noise(&mut obs[15..39], ranges.noise_corners, &mut self.rng); // the 8 gate corners
+        obs
     }
 
     /// Replace the state (used by `set_state`) and restart the episode counters, heading for gate
@@ -326,25 +356,60 @@ impl Env {
     pub fn step_race(&mut self, params: &DroneParams, race: &RaceConfig, action: [f64; 4]) {
         let track = &race.track;
         let gate_count = track.len();
+        // `params` is the drone as configured, which is what the action mapping and the rate
+        // controller believe; `actual` is the drone of this episode (the same unless randomized).
+        let nominal = params;
+        let actual = self.perturbation.apply(nominal);
         // The action the drone actually flies on: out-of-range values are clipped.
         let action = action.map(|v| v.clamp(-1.0, 1.0));
-        let (thrust_cmd, omega_cmd_b) = action_to_commands(params, action);
-        let dt = params.dt();
+        let dt = nominal.dt();
+        let substeps = nominal.substeps_per_action();
         let start_pos_w = self.state.pos_w;
+
+        // Command delay: substep k flies on the command given `delay` substeps earlier, which is this
+        // step's action, the previous step's, or the one before that. Before the first action of an
+        // episode the drone is taken to have been commanded hover.
+        if self.steps == 0 {
+            self.delay_history = [hover_action(nominal, &actual); 2];
+        }
+        let delay = self.perturbation.delay_substeps;
+        let commands = [
+            action_to_commands(nominal, action),
+            action_to_commands(nominal, self.delay_history[0]),
+            action_to_commands(nominal, self.delay_history[1]),
+        ];
+        self.delay_history = [action, self.delay_history[0]];
 
         let mut gates_passed: u8 = 0;
         // How the episode ended during the substeps, if it did: (cause code, gate index).
         let mut gate_ending: Option<(u8, usize)> = None;
 
-        for _ in 0..params.substeps_per_action() {
+        for k in 0..substeps {
+            let which = if delay <= k {
+                0
+            } else if delay - k <= substeps {
+                1
+            } else {
+                2
+            };
+            let (thrust_cmd, omega_cmd_b) = commands[which];
             let before_w = self.state.pos_w;
-            self.state = physics_substep(params, &self.state, thrust_cmd, omega_cmd_b, dt);
+            self.state = physics_substep_with_controller(
+                &actual,
+                nominal,
+                &self.state,
+                thrust_cmd,
+                omega_cmd_b,
+                dt,
+            );
             let after_w = self.state.pos_w;
 
-            // Every gate is tested against the target as it was at the start of this substep.
+            // Every gate is tested against the target as it was at the start of this substep. A gate that
+            // is really `shift` away from its configured place is tested by moving the segment the other way.
             let target = self.target_gate;
             for gate in 0..gate_count {
-                match track.event(gate, gate == target, before_w, after_w) {
+                let shift_w = self.perturbation.gate_shift(gate);
+                match track.event(gate, gate == target, before_w - shift_w, after_w - shift_w) {
                     GateEvent::None => {}
                     GateEvent::Pass => {
                         gates_passed += 1;
@@ -405,7 +470,8 @@ impl Env {
         // Progress is measured toward the target gate as it is NOW: if a gate was passed in this
         // step, both the distance at the start and the one at the end are taken to the new target,
         // so passing a gate never makes the progress term jump negative (handoff section 8).
-        let target_center_w = track.gates[self.target_gate].center_w;
+        let target_center_w =
+            track.gates[self.target_gate].center_w + self.perturbation.gate_shift(self.target_gate);
         let gained = (start_pos_w - target_center_w).norm() - (pos_w - target_center_w).norm();
         let omega_b = self.state.omega_b;
         let mut action_change_sq = 0.0;
@@ -423,7 +489,7 @@ impl Env {
         let reward: f64 = terms.iter().sum();
 
         self.prev_action = action;
-        let obs = race_observation(&self.state, track, self.target_gate, &self.prev_action);
+        let obs = self.observe(race);
         self.out.reward = reward as f32;
         self.out.reward_terms = terms.map(|t| t as f32);
         self.out.terminated = terminated;
@@ -470,11 +536,15 @@ fn yawed_and_tilted(yaw: f64, tilt: f64, azimuth: f64) -> Quat {
 /// "The next gate" is `target_gate`; "the gate after it" is the one following, wrapping round
 /// to gate 0 after the last. Corners are in the order top-left, top-right, bottom-right,
 /// bottom-left as seen while approaching, and at the current opening scale.
+///
+/// `gate_shifts_w[g]` is how far the observation shows gate `g` from its configured place; an
+/// empty slice (or a gate beyond the slice) shows it where the track file puts it.
 pub fn race_observation(
     state: &State,
     track: &Track,
     target_gate: usize,
     prev_action: &[f64; 4],
+    gate_shifts_w: &[Vec3],
 ) -> [f32; RACE_OBS_DIM] {
     let rot = state.quat.to_rotation_matrix(); // body to world
     let vel_b = rot.transpose_mul_vec(state.vel_w); // R^T v_w
@@ -494,8 +564,9 @@ pub fn race_observation(
 
     let next_gate = (target_gate + 1) % track.len();
     for (slot, gate) in [target_gate, next_gate].into_iter().enumerate() {
+        let shift_w = gate_shifts_w.get(gate).copied().unwrap_or(Vec3::ZERO);
         for (corner_index, corner_w) in track.corners_w(gate).into_iter().enumerate() {
-            let corner_b = rot.transpose_mul_vec(corner_w - state.pos_w); // R^T (corner - position)
+            let corner_b = rot.transpose_mul_vec(corner_w + shift_w - state.pos_w); // R^T (corner - position)
             let start = 15 + 12 * slot + 3 * corner_index;
             obs[start] = corner_b.x as f32;
             obs[start + 1] = corner_b.y as f32;
@@ -534,6 +605,7 @@ pub fn test_race_config() -> RaceConfig {
         line_distance: 3.0,
         line_position_noise: 0.0,
         start_line_fraction: 0.0,
+        randomization: Randomization::off(),
         weight_progress: 1.0,
         weight_gate: 2.5,
         weight_body_rate: 0.0002,
@@ -545,7 +617,7 @@ pub fn test_race_config() -> RaceConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamics::policy_step;
+    use crate::dynamics::{physics_substep, policy_step};
     use crate::params::test_params;
     use crate::track::{Gate, test_support::gate_facing_x};
 
@@ -592,7 +664,7 @@ mod tests {
         // ahead and 5 m to the left.
         let race = test_race_config();
         let state = State::level_at(Vec3::new(3.0, 0.0, 2.0), 1.0);
-        let obs = race_observation(&state, &race.track, 0, &[0.1, -0.2, 0.3, -0.4]);
+        let obs = race_observation(&state, &race.track, 0, &[0.1, -0.2, 0.3, -0.4], &[]);
         assert_eq!(obs.len(), 43);
         assert_eq!(&obs[0..3], &[0.0, 0.0, 0.0]); // velocity
         assert_eq!(&obs[3..12], &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]); // rotation matrix
@@ -617,7 +689,7 @@ mod tests {
         let mut state = State::level_at(Vec3::new(3.0, 0.0, 2.0), 1.0);
         state.quat = Quat::new(half, 0.0, 0.0, half);
         state.vel_w = Vec3::new(3.0, 0.0, 0.0);
-        let obs = race_observation(&state, &race.track, 0, &[0.0; 4]);
+        let obs = race_observation(&state, &race.track, 0, &[0.0; 4], &[]);
         assert!(
             close(obs[0], 0.0) && close(obs[1], -3.0) && close(obs[2], 0.0),
             "{:?}",
@@ -636,7 +708,7 @@ mod tests {
     fn the_gate_after_the_last_is_gate_zero() {
         let race = test_race_config(); // 4 gates
         let state = State::level_at(Vec3::new(0.0, 0.0, 2.0), 1.0);
-        let obs = race_observation(&state, &race.track, 3, &[0.0; 4]);
+        let obs = race_observation(&state, &race.track, 3, &[0.0; 4], &[]);
         // "Next" is gate 3, at (0, 5, 2) facing -y; "after it" is gate 0, at (5, 0, 2) facing +x.
         // Gate 0's first corner (top-left) is at (5, 0.5, 2.5): 5 ahead, 0.5 left, 0.5 up.
         assert_eq!(&obs[27..30], &[5.0, 0.5, 0.5]);
@@ -647,7 +719,7 @@ mod tests {
         let mut race = test_race_config();
         race.track = crate::track::test_support::square_track(2.0);
         let state = State::level_at(Vec3::new(3.0, 0.0, 2.0), 1.0);
-        let obs = race_observation(&state, &race.track, 0, &[0.0; 4]);
+        let obs = race_observation(&state, &race.track, 0, &[0.0; 4], &[]);
         assert_eq!(&obs[15..18], &[2.0, 1.0, 1.0]); // h = 1.0 now
     }
 
@@ -1340,7 +1412,7 @@ mod tests {
         env.reset_race(&params, &race);
         assert_eq!(
             &env.out.obs[..RACE_OBS_DIM],
-            &race_observation(&env.state, &race.track, env.target_gate, &[0.0; 4])[..]
+            &race_observation(&env.state, &race.track, env.target_gate, &[0.0; 4], &[])[..]
         );
     }
 
@@ -1536,5 +1608,364 @@ mod tests {
         reject(|r| r.start_position_noise = -1.0, "position_noise");
         reject(|r| r.weight_gate = f64::NAN, "reward.gate");
         reject(|r| r.line_distance = f64::INFINITY, "start_line_distance");
+        reject(|r| r.randomization.delay_max_s = 0.05, "delay_max_ms");
+        reject(|r| r.randomization.mass = 1.0, "randomization.mass");
+    }
+
+    // ----- milestone 7: randomized physics, command delay, shifted gates, observation noise -----
+
+    /// The handoff's training ranges (scale 1), with the gates not visible.
+    fn training_randomization() -> Randomization {
+        Randomization {
+            mass: 0.10,
+            inertia: 0.10,
+            thrust_max: 0.10,
+            time_constant: 0.20,
+            drag_max: 2.0,
+            delay_max_s: 0.020,
+            gate_shift: 0.10,
+            gates_visible: false,
+            noise_velocity: 0.05,
+            noise_rates: 0.02,
+            noise_corners: 0.02,
+        }
+    }
+
+    #[test]
+    fn a_gate_that_really_is_shifted_is_tested_where_it_really_is() {
+        let (params, race) = (test_params(), test_race_config());
+        // Gate 0 is configured at y = 0 (centre line) but really 0.5 m to the left. Flying through y = 0
+        // is now 0.5 m from the real centre line: in the frame band (0.35, 0.8], not through the opening.
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.0, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.perturbation.gate_shift_w[0] = Vec3::new(0.0, 0.5, 0.0);
+        env.step_race(&params, &race, hover_action(&params));
+        assert_eq!(env.out.cause, CAUSE_FRAME_HIT);
+        assert_eq!(env.out.gates_passed, 0);
+    }
+
+    #[test]
+    fn flying_through_the_middle_of_a_shifted_gate_is_a_pass() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.5, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.perturbation.gate_shift_w[0] = Vec3::new(0.0, 0.5, 0.0);
+        env.step_race(&params, &race, hover_action(&params));
+        assert_eq!(env.out.gates_passed, 1);
+        assert_eq!(env.out.cause, CAUSE_NONE);
+    }
+
+    #[test]
+    fn a_shift_along_the_pass_direction_moves_where_the_gate_plane_is() {
+        let (params, race) = (test_params(), test_race_config());
+        // Gate 0 really stands 1 m further on (x = 6): from 4.95 at 10 m/s one step (0.2 m) does not reach it ...
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.0, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.perturbation.gate_shift_w[0] = Vec3::new(1.0, 0.0, 0.0);
+        env.step_race(&params, &race, hover_action(&params));
+        assert_eq!(env.out.gates_passed, 0);
+        // ... and with the shift the other way (x = 4.9, already behind the drone) it never crosses it either.
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.0, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.perturbation.gate_shift_w[0] = Vec3::new(-0.1, 0.0, 0.0);
+        env.step_race(&params, &race, hover_action(&params));
+        assert_eq!(env.out.gates_passed, 0);
+    }
+
+    #[test]
+    fn the_progress_reward_measures_the_distance_to_the_real_gate() {
+        let (params, race) = (test_params(), test_race_config());
+        let shift = Vec3::new(0.0, 2.0, 0.0);
+        let start = Vec3::new(2.0, 0.0, 2.0);
+        let mut env = flying(&params, &race, start, Vec3::new(5.0, 0.0, 0.0), 0);
+        env.perturbation.gate_shift_w[0] = shift;
+        env.step_race(&params, &race, hover_action(&params));
+        let real_center = race.track.gates[0].center_w + shift;
+        let gained = (start - real_center).norm() - (env.state.pos_w - real_center).norm();
+        assert!(
+            gained > 0.0 && gained < 0.1,
+            "moving +x toward a gate 2 m to the left gains a little"
+        );
+        assert_eq!(
+            f64::from(env.out.reward_terms[0]),
+            f64::from((race.weight_progress * gained) as f32)
+        );
+    }
+
+    #[test]
+    fn with_gates_not_visible_the_observation_shows_the_configured_corners() {
+        let (params, mut race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, Vec3::new(3.0, 0.0, 2.0), Vec3::ZERO, 0);
+        env.perturbation.gate_shift_w[0] = Vec3::new(0.0, 0.3, 0.0);
+        race.randomization.gates_visible = false;
+        let obs = env.observe(&race);
+        let corner_w = race.track.corners_w(0)[0];
+        // A level drone has the identity rotation, so a corner in the body frame is corner - position.
+        assert!(close(obs[15], corner_w.x - 3.0));
+        assert!(close(obs[16], corner_w.y));
+        assert!(close(obs[17], corner_w.z - 2.0));
+    }
+
+    #[test]
+    fn with_gates_visible_the_observation_shows_the_shifted_corners() {
+        let (params, mut race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, Vec3::new(3.0, 0.0, 2.0), Vec3::ZERO, 0);
+        env.perturbation.gate_shift_w[0] = Vec3::new(0.0, 0.3, 0.1);
+        race.randomization.gates_visible = true;
+        let obs = env.observe(&race);
+        let corner_w = race.track.corners_w(0)[0];
+        assert!(close(obs[15], corner_w.x - 3.0));
+        assert!(close(obs[16], corner_w.y + 0.3));
+        assert!(close(obs[17], corner_w.z + 0.1 - 2.0));
+        // The gate after it (gate 1) was not shifted.
+        let next_w = race.track.corners_w(1)[0];
+        assert!(close(obs[27], next_w.x - 3.0) && close(obs[28], next_w.y));
+    }
+
+    #[test]
+    fn observation_noise_goes_on_velocity_rates_and_corners_and_nowhere_else() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.randomization = training_randomization();
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(3.0, 0.0, 2.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0,
+        );
+        env.state.omega_b = Vec3::new(0.1, 0.0, 0.0);
+        env.prev_action = [0.1, -0.2, 0.3, -0.4];
+        let exact = race_observation(&env.state, &race.track, 0, &env.prev_action, &[]);
+        let draws = 4000;
+        let (mut sum_sq_velocity, mut sum_sq_rates, mut sum_sq_corners, mut sum_sq_next_corners) =
+            (0.0, 0.0, 0.0, 0.0);
+        for _ in 0..draws {
+            let obs = env.observe(&race);
+            assert_eq!(
+                &obs[3..12],
+                &exact[3..12],
+                "the rotation matrix stays exact"
+            );
+            assert_eq!(
+                &obs[39..43],
+                &exact[39..43],
+                "the previous action stays exact"
+            );
+            sum_sq_velocity += (f64::from(obs[0]) - f64::from(exact[0])).powi(2);
+            sum_sq_rates += (f64::from(obs[12]) - f64::from(exact[12])).powi(2);
+            // A corner of the gate after the target (the second gate in the observation) as well as of the target.
+            sum_sq_corners += (f64::from(obs[20]) - f64::from(exact[20])).powi(2);
+            sum_sq_next_corners += (f64::from(obs[30]) - f64::from(exact[30])).powi(2);
+        }
+        let std = |sum_sq: f64| (sum_sq / f64::from(draws)).sqrt();
+        assert!(
+            (std(sum_sq_velocity) - 0.05).abs() < 0.004,
+            "velocity {}",
+            std(sum_sq_velocity)
+        );
+        assert!(
+            (std(sum_sq_rates) - 0.02).abs() < 0.002,
+            "rates {}",
+            std(sum_sq_rates)
+        );
+        assert!(
+            (std(sum_sq_corners) - 0.02).abs() < 0.002,
+            "corners {}",
+            std(sum_sq_corners)
+        );
+        assert!(
+            (std(sum_sq_next_corners) - 0.02).abs() < 0.002,
+            "corners of the gate after the target {}",
+            std(sum_sq_next_corners)
+        );
+    }
+
+    #[test]
+    fn the_final_observation_of_an_episode_carries_the_noise_too() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.randomization = training_randomization();
+        race.randomization.noise_velocity = 5.0; // huge, so that it cannot be mistaken for the exact value
+        // A frame hit ends the episode in this step.
+        let mut env = flying(
+            &params,
+            &race,
+            Vec3::new(4.95, 0.5, 2.0),
+            Vec3::new(10.0, 0.0, 0.0),
+            0,
+        );
+        env.step_race(&params, &race, hover_action(&params));
+        assert!(env.out.terminated);
+        let exact_velocity_x = env.state.vel_w.x; // not exact in the body frame, but near 10 either way
+        assert!((f64::from(env.out.final_obs[0]) - exact_velocity_x).abs() > 1e-3);
+    }
+
+    #[test]
+    fn a_delay_of_five_substeps_flies_five_on_the_previous_action_then_five_on_the_new_one() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, quiet_spot(), Vec3::ZERO, 0);
+        env.perturbation.delay_substeps = 5;
+        let (first, second) = ([0.2, 0.3, -0.1, 0.0], [-0.1, -0.4, 0.2, 0.1]);
+        env.step_race(&params, &race, first);
+        let mut expected = env.state;
+        env.step_race(&params, &race, second);
+        let (t1, w1) = action_to_commands(&params, first);
+        let (t2, w2) = action_to_commands(&params, second);
+        for k in 0..10 {
+            let (t, w) = if k < 5 { (t1, w1) } else { (t2, w2) };
+            expected = physics_substep(&params, &expected, t, w, params.dt());
+        }
+        assert_eq!(env.state, expected);
+    }
+
+    #[test]
+    fn with_a_delay_of_exactly_one_policy_step_every_step_flies_the_previous_action() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, quiet_spot(), Vec3::ZERO, 0);
+        env.perturbation.delay_substeps = 10; // exactly one policy step (10 substeps)
+        let (a1, a2, a3) = (
+            [0.1, 0.2, 0.0, 0.0],
+            [0.0, -0.2, 0.1, 0.0],
+            [-0.1, 0.0, 0.0, 0.2],
+        );
+        env.step_race(&params, &race, a1);
+        let before_second = env.state;
+        env.step_race(&params, &race, a2);
+        assert_eq!(
+            env.state,
+            policy_step(&params, &before_second, a1),
+            "step 2 flies action 1"
+        );
+        let before_third = env.state;
+        env.step_race(&params, &race, a3);
+        assert_eq!(
+            env.state,
+            policy_step(&params, &before_third, a2),
+            "step 3 flies action 2"
+        );
+    }
+
+    #[test]
+    fn with_a_delay_of_one_policy_step_the_first_step_flies_on_hover() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, quiet_spot(), Vec3::ZERO, 0);
+        env.perturbation.delay_substeps = 10;
+        let start = env.state;
+        env.step_race(&params, &race, [1.0, 1.0, 1.0, 1.0]); // an extreme first action that must not be felt yet
+        assert_eq!(
+            env.state,
+            policy_step(&params, &start, hover_action(&params))
+        );
+    }
+
+    #[test]
+    fn with_a_delay_of_two_policy_steps_the_third_step_flies_the_first_action() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, quiet_spot(), Vec3::ZERO, 0);
+        env.perturbation.delay_substeps = 20;
+        let (a1, a2, a3) = (
+            [0.1, 0.2, 0.0, 0.0],
+            [0.0, -0.2, 0.1, 0.0],
+            [-0.1, 0.0, 0.0, 0.2],
+        );
+        env.step_race(&params, &race, a1);
+        env.step_race(&params, &race, a2);
+        let before_third = env.state;
+        env.step_race(&params, &race, a3);
+        assert_eq!(env.state, policy_step(&params, &before_third, a1));
+    }
+
+    #[test]
+    fn the_real_drone_is_flown_while_the_controller_believes_the_nominal_one() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = flying(&params, &race, quiet_spot(), Vec3::ZERO, 0);
+        env.perturbation = Perturbation {
+            mass: 1.1,
+            inertia: 0.9,
+            thrust_max: 0.95,
+            time_constant: 1.2,
+            drag: Some(1.0),
+            ..Perturbation::nominal()
+        };
+        let actual = env.perturbation.apply(&params);
+        let start = env.state;
+        let action = [0.05, 0.4, -0.3, 0.2];
+        env.step_race(&params, &race, action);
+
+        let (thrust_cmd, omega_cmd_b) = action_to_commands(&params, action); // the nominal action mapping
+        let mut expected = start;
+        for _ in 0..10 {
+            expected = crate::dynamics::physics_substep_with_controller(
+                &actual,
+                &params,
+                &expected,
+                thrust_cmd,
+                omega_cmd_b,
+                params.dt(),
+            );
+        }
+        assert_eq!(env.state, expected);
+        assert_ne!(
+            env.state,
+            policy_step(&params, &start, action),
+            "the real drone must differ from the nominal one"
+        );
+    }
+
+    #[test]
+    fn a_reset_draws_a_new_perturbation_and_starts_the_motors_at_that_drones_hover_thrust() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.randomization = training_randomization();
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 9);
+        let mut masses = Vec::new();
+        for _ in 0..5 {
+            env.reset_race(&params, &race);
+            let actual = env.perturbation.apply(&params);
+            let hover = actual.mass * actual.gravity / 4.0;
+            assert!(env.state.thrust.iter().all(|f| (f - hover).abs() < 1e-12));
+            masses.push(env.perturbation.mass);
+        }
+        masses.dedup();
+        assert_eq!(masses.len(), 5, "every episode draws its own mass");
+    }
+
+    #[test]
+    fn with_randomization_off_every_reset_is_nominal() {
+        let (params, race) = (test_params(), test_race_config());
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 9);
+        for _ in 0..3 {
+            env.reset_race(&params, &race);
+            assert_eq!(env.perturbation, Perturbation::nominal());
+        }
+    }
+
+    #[test]
+    fn set_race_state_keeps_the_physics_the_episode_drew() {
+        let (params, mut race) = (test_params(), test_race_config());
+        race.randomization = training_randomization();
+        let mut env = Env::new(State::level_at(Vec3::ZERO, 1.0), 4);
+        env.reset_race(&params, &race);
+        let drawn = env.perturbation.clone();
+        env.set_race_state(State::level_at(quiet_spot(), 1.0), 2);
+        assert_eq!(env.perturbation, drawn);
     }
 }

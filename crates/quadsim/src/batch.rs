@@ -291,6 +291,49 @@ impl Batch {
         Ok(())
     }
 
+    /// Write how every environment's current episode differs from the configured drone and track
+    /// (race batches only). `scales` gets 6 values per environment: the factors on mass, inertia,
+    /// maximum thrust and motor time constant, the factor on drag (`NaN` if drag is not randomized)
+    /// and the action delay in physics substeps. `shifts` gets `3 * gate_count` values per
+    /// environment: each gate's shift in the world frame.
+    pub fn write_episode_physics(
+        &self,
+        scales: &mut [f64],
+        shifts: &mut [f64],
+    ) -> Result<(), String> {
+        let gates = match &self.task {
+            Some(Task::Race(race)) => race.track.len(),
+            _ => return Err("this batch has no race task".to_string()),
+        };
+        let n = self.envs.len();
+        if scales.len() != n * 6 || shifts.len() != n * gates * 3 {
+            return Err(format!(
+                "outputs must hold {} and {} values, got {} and {}",
+                n * 6,
+                n * gates * 3,
+                scales.len(),
+                shifts.len()
+            ));
+        }
+        for (i, env) in self.envs.iter().enumerate() {
+            let p = &env.perturbation;
+            scales[6 * i..6 * i + 6].copy_from_slice(&[
+                p.mass,
+                p.inertia,
+                p.thrust_max,
+                p.time_constant,
+                p.drag.unwrap_or(f64::NAN),
+                p.delay_substeps as f64,
+            ]);
+            for gate in 0..gates {
+                let shift = p.gate_shift(gate);
+                let at = (i * gates + gate) * 3;
+                shifts[at..at + 3].copy_from_slice(&[shift.x, shift.y, shift.z]);
+            }
+        }
+        Ok(())
+    }
+
     /// Copy every state into `out`, `num_envs * 17` values laid out row by row.
     pub fn write_states(&self, out: &mut [f64]) -> Result<(), String> {
         if out.len() != self.envs.len() * STATE_SIZE {
