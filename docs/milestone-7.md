@@ -1,0 +1,150 @@
+# Milestone 7: robustness (drag, action delay, domain randomization)
+
+> **Milestone 7's exit test is met on three training seeds: with randomized physics on the Split-S, the policy completes a lap from the start line in 89.5% to 90.9% of 1,000 fresh evaluation episodes (the requirement is 85%).** The held-out physics (every range 1.5 times as wide) gives 61.3% to 61.9%, reported with no target. With randomization off the same policies still fly 200 of 200 laps. Training took 3.6 to 6.6 minutes per seed, from each seed's own milestone 6 policy. See `docs/STATUS.md`.
+
+Exit test (handoff section 10): at least 85% lap completion with randomized physics on the Split-S. Handoff section 9 adds the held-out result, with every randomization range widened to 1.5 times its training width, "reported, no target".
+
+## What changed in the simulator
+
+Everything below is drawn **inside the Rust environment, once per episode**, with the same one-generator-per-environment rule as the resets (so results do not depend on the thread count). It is switched on by the `randomization:` section of `configs/track_split_s.yaml`:
+
+| `scale` | Meaning |
+| --- | --- |
+| `0` (the file's default) | Off. The simulation is exactly the one of milestone 6: every earlier result and test is unchanged. |
+| `1` | The handoff's training ranges (table below). |
+| `1.5` | The held-out ranges: every range 1.5 times as wide. |
+
+Switch it with `--set randomization.scale=1.0` (`train.py`, `evaluate.py` and `race_viz.py` all take `--set`).
+
+| What | Training range (scale 1) | Held-out (scale 1.5) |
+| --- | --- | --- |
+| Mass, inertia, maximum thrust | each +-10% | +-15% |
+| Motor time constant | +-20% | +-30% |
+| Drag | 0 to 2 times the nominal 0.3 N s/m (this switches drag on) | 0 to 3 times |
+| Action delay | 0 to 20 ms, in whole physics steps of 2 ms | 0 to 30 ms |
+| Gate positions | each gate moves up to 0.10 m along each axis | 0.15 m |
+| Observation noise (new every policy step) | velocity 0.05 m/s, body rates 0.02 rad/s, every gate corner coordinate 0.02 m (standard deviation) | 1.5 times |
+
+Not randomized: arm length, yaw torque coefficient, body-rate limits, rate-loop gains and gravity.
+
+### Choices that change what the numbers mean
+
+1. **The controller does not know the drawn drone.** The action mapping (`action_to_commands`) and the rate controller keep the nominal inertia and limits; the physics, the motors' lag and the motors' thrust limit use the drawn values. Without this the inertia draw would do nothing (the rate controller would cancel it exactly); a test pins it (`the_real_drone_is_flown_while_the_controller_believes_the_nominal_one`). The same holds for thrust: a drone whose motors are really 10% weaker is still sent the same command, and the motors simply cannot deliver all of it. **This is the main thing the policy fails on (see below).**
+2. **The delay is a whole number of physics steps**, drawn uniformly from 0 to the maximum, so the training width gives 0 to 10 steps. Step `k` of a policy step flies the command that was given `delay` steps earlier: this step's action, the previous one's, or the one before that (a two-deep history, so up to 40 ms works). Before an episode's first action the drone is taken to have been commanded hover for its own mass.
+3. **The policy does not see the gate shift.** The true gates move (the crossing test and the progress reward use the moved gate); the observation still shows the gates where the track file puts them, like an onboard map that is slightly wrong. `randomization.gates_visible: true` shows the policy the moved gates instead; it is built and unit-tested but **no policy was trained with it**.
+4. **Noise is added to the observation only**, not the physics: velocity, body rates and the 24 corner values. The rotation matrix and the previous action stay exact. The `final_obs` of an episode that ended is noisy too. Gaussian by hand (Box-Muller), because no `rand_distr` crate is approved.
+5. **Gate-scale cap still 1.0**, not the handoff's literal 0.95 (the open question from milestone 6).
+
+## Results
+
+All numbers: the deterministic policy, the Swift drone and track, **every episode with its own random physics**, the final checkpoint of each seed (update 400, 240 and 160). Evaluation seeds the training never used.
+
+**The exit test, 1,000 fresh start-line episodes (seed 50000, start moved by up to 0.1 m), laps = all 7 gates and then gate 1 again:**
+
+| Seed | Training-width physics (scale 1): **laps** | Held-out physics (scale 1.5): laps |
+| --- | --- | --- |
+| 1 | **90.9%** | 61.3% |
+| 2 | **89.9%** | 61.9% |
+| 3 | **89.5%** | 61.5% |
+
+Smaller checks, same policies (200 start-line episodes | 1,000 random starts passing 3 gates in a row):
+
+| Seed | Scale 1, seed 30000 | Scale 1, seed 40000 | Scale 1.5, seed 30000 | **Randomization off**, seed 30000 |
+| --- | --- | --- | --- | --- |
+| 1 | 89.0% / 91.5% | 92.5% / 90.2% | 57.5% / 75.0% | **100%** / 98.1% |
+| 2 | 88.0% / 91.7% | 90.0% / 92.8% | 56.0% / 73.8% | **100%** / 96.9% |
+| 3 | 88.5% / 93.3% | 90.0% / 93.9% | 60.5% / 73.9% | **100%** / 97.4% |
+
+Lap time with randomized physics (scale 1, mean, seed 30000): 5.57, 5.67, 5.68 s (best single laps 5.10 to 5.22 s); with randomization off 5.48, 5.57, 5.58 s. Peak speed up to 22.4 m/s. Nothing was lost at nominal physics: the random-start rate there (96.9% to 98.1%) is above the milestone 6 policies' (94.2% to 96.5%).
+
+**Before any training.** The milestone 6 policies flown on the new simulator with no further training (seed 30000): laps 100% / 100% / 100% with randomization off (identical to the milestone 6 numbers, which also confirms the new code changes nothing at scale 0), **14.0% / 34.5% / 25.0%** at scale 1 and 5.5% / 12.5% / 11.5% at scale 1.5. So the randomization is not a formality: it breaks the old policies, and training repairs most of it.
+
+**Checked independently.** For the 1,000 episodes per seed above I recorded the drone's position after every policy step and recounted the gate passes in NumPy, with each episode's gates moved to where that episode really had them, using the rules from the test suite (written differently from the Rust code). Lap verdicts agreed in 3,000 of 3,000 episodes at scale 1 and in 2,999 of 3,000 at scale 1.5 (one episode differs: the recount samples the path at 50 Hz while the simulator tests the 500 Hz path, so a pass within a few millimetres of the limit can go either way). The pass counts differ in 1 to 3 episodes per seed at scale 1 and 3 to 5 at scale 1.5, for the same reason. A third count, from the reward's gate term, matched the simulator exactly every time.
+
+### Where it fails
+
+Of the 1,000 scale-1 episodes, 171 (seed 1), 225 (seed 2) and 214 (seed 3) ended in a crash; the rest ran to the 30 s limit. Most are frame hits (148, 164, 154); the rest are ground hits and a few missed gates. Gate numbers count from 1: the most common place is **gate 3** (61, 95 and 66 crashes), then gate 4 on seed 1 (29), gate 6 on seed 2 (44) and gate 5 on seed 3 (38).
+
+**What goes with failure** (laps by quarter of the drawn value, lowest quarter first, 1,000 scale-1 episodes):
+
+| Draw | Seed 1 | Seed 2 | Seed 3 |
+| --- | --- | --- | --- |
+| **Maximum thrust** (0.90 to 1.10 times nominal) | **67%**, 99%, 100%, 98% | **66%**, 96%, 100%, 97% | **66%**, 96%, 98%, 97% |
+| Mass | 90%, 90%, 94%, 89% | 87%, 92%, 93%, 88% | 87%, 92%, 92%, 87% |
+| Delay (0 to 2, 3 to 5, 6 to 8, 9 to 10 steps) | 91%, 91%, 92%, 89% | 92%, 90%, 89%, 88% | 88%, 90%, 92%, 88% |
+| Largest gate shift | 88%, 91%, 92%, 92% | 90%, 87%, 91%, 92% | 91%, 86%, 89%, 92% |
+
+(Inertia, motor time constant and drag show no consistent pattern either; the numbers are in `runs/m7_eval/`, not committed.) And each quantity on its own, at its training width and at 1.5 times (laps of 400 start-line episodes, the others off):
+
+| Only this is randomized | Seed 1: x1 / x1.5 | Seed 2: x1 / x1.5 | Seed 3: x1 / x1.5 |
+| --- | --- | --- | --- |
+| **Maximum thrust** | **88%** / 75% | **78%** / 67% | **78%** / 66% |
+| Delay (0 to 20 / 30 ms) | 99.8% / 98% | 100% / 89% | 100% / 89.5% |
+| Delay 0 to 40 ms (beyond the handoff) | 75% | 68% | 69% |
+| Each of mass, inertia, motor lag, drag, gate positions, observation noise | 97% to 100% / 94.5% to 100% | 100% / 100% | 100% / 99% to 100% |
+
+**So the one real limit is the motors' strength.** With the controller sending commands as if the motors were nominal, a drone whose motors are 5% to 10% weaker cannot follow the policy's hardest thrust demands, and about a third of those laps fail; everything else (mass, inertia, motor lag, drag, 0.1 m gate errors, noise) the policies already shrug off, and delay up to 20 ms too. At 1.5 times, the thrust range reaches -15% and part of the loss is the same effect (the lowest quarter completes only 16% to 21% of laps); at 1.5 times the lightest quarter of masses also does badly (38% to 44%), which I did not look into. These are descriptions of where laps end, not causal tests (I did not fix all the other draws and vary one).
+
+## What happened, including what did not work
+
+1. **Zero-shot** (above): 14% to 35% laps at scale 1.
+2. **Trial A (seed 1), the milestone 6 recipe unchanged** (entropy bonus 0.01, stage goal 90% laps and 85% of random starts passing 3 gates): reached 78% laps and 89% random starts after 10M steps, then swung between 70% and 88% laps over 19 evaluations (random starts 79.5% to 91.5%) and stopped itself as stalled (about 100M steps, 13 minutes). The action noise (its standard deviation) climbed steadily, 0.42 to 2.1, which I take to be the entropy bonus winning against noisy rewards. I did not run it to the end of its budget.
+3. **Trial B (seed 1): entropy bonus back to the default 0.001** (nothing else changed except a 100M-step budget instead of 600M, so the learning rate decays to zero sooner). The noise fell instead (0.33 to 0.21) and the stage was met at update 400 (52M steps, 6.6 minutes): 91% laps and 91.5% random starts on the in-run evaluation. Applied unchanged to seeds 2 and 3: both met it on the first try (update 240 in 5.1 minutes, update 160 in 3.6 minutes).
+4. **Stopped by the goal, not by the clock.** The goal is the same stricter bar as in earlier milestones (90% laps and a second condition, two evaluations in a row), so the in-run laps (90% to 91.5%) sit a little above the final 1,000-episode numbers (89.5% to 90.9%). The in-run evaluation uses the same 200 episodes every time and stops on the first two evaluations that clear the bar, which probably explains the small gap; I did not test that.
+5. **Tests found three gaps** in the new Rust tests (see the next section); all three are closed.
+
+Full training runs for this milestone: **4** (trial A, then B on three seeds). The handoff's limit of 10 applies when the exit test is not met.
+
+## What was built
+
+- **`python/quadrace/ref_sim.py`:** the NumPy reference first (as the project rule says): `randomized_params` (a drone with the drawn factors; passing a drag factor switches drag on), `policy_step_delayed` (the delayed command, with the controller and action mapping on the nominal drone), and `physics_substep(..., controller_params=...)`. **`tests/test_ref_sim_robustness.py`**, 14 tests: delay 0 equals the old step, delays of 5, 10, 15 and 20 substeps against hand-built loops, bad delays refused, only the named values scale, the controller does not know the inertia, max thrust is the real limit, extreme corners stay finite.
+- **`crates/quadsim/src/randomize.rs` (new):** `Randomization` (the ranges, read from the config and already multiplied by `scale`, with validation), `Perturbation` (one episode's draw: factors, drag, delay in steps, a shift for each gate; `sample`, `apply`), `hover_action`, and the Box-Muller noise. 13 unit tests (nothing drawn when off and the random stream does not move, draws stay inside and fill their ranges, a zero range draws nothing for that quantity, `apply` scales the right values, noise mean and spread, bad configs refused...).
+- **Edits:** `dynamics.rs` (`physics_substep_with_controller`: the controller step uses the nominal drone, everything else the real one; `physics_substep` is unchanged for everyone else), `race.rs` (the draw at reset, the delay and the moved gates in `step_race`, the noise in `observe`), `env.rs` (the episode's perturbation and the action history; the race settings are boxed in the `Task` enum because they grew), `lib.rs` (the `randomization:` section, `QuadSim.episode_physics()`), `batch.rs`. No unsafe, no new crate, nothing allocated while stepping (the shifts live in a fixed array of 32 gates). Speed is not worse: `cargo bench -p quadsim -- race_task_step` gives 0.63 million steps per second on 1 thread and 3.6 million on 16 (milestone 4: 0.46 and 1.6; the gap is run-to-run and machine-state noise that I did not chase, so the safe reading is only "no slowdown").
+- **`QuadSim.episode_physics()`** returns the current episode's drawn factors, drag and delay (`[N, 6]`) and gate shifts (`[N, gates, 3]`), so Python can check what was drawn.
+- **`tests/test_randomization.py` (24 tests):** off equals a file without the section bit for bit; the draws fill the training and held-out ranges and stay inside; every drone has its own draw; same seed same draws; 1 thread and 8 threads identical with many resets; **Rust against the NumPy reference to 1e-8 or better over 25 steps on drones with drawn physics and delay, at scale 1 and 1.5** (the reference is fed the physics the simulator reports); the noise spread and which values it touches; the visibility switch; bad configs; the evaluation and replay tools.
+- **Rust tests:** 172 pass (143 before). New in `race.rs`: a moved gate is tested where it really is, along and across its pass direction; the progress reward measures to the moved gate; what the observation shows with the gates hidden and visible; noise only on the three groups and with the right spread (target and next gate); noise on `final_obs`; delay of 5 substeps, of exactly one step and of two steps; the real drone against the believed one; resets draw new physics and start the motors at that drone's hover thrust.
+- **Tools:** `evaluate.py --set`, a "randomized physics at scale 1.5" note in its report (and `randomization_scale` in its result), `race_viz.py --set`, and `train.py`'s printed evaluation command now repeats `--set randomization.…` options.
+- **Mutation check on the new Rust code:** 23 deliberate bugs (delay off by one substep, history overwritten, wrong gate-shift sign, progress ignoring the shift, controller knowing the real drone, noise on the wrong values, a one-sided draw, a range never reaching its upper end, the hover thrust from the wrong drone...). 20 were caught at once; **3 were not** (the boundary of the delay window, noise only on the first gate, the hover action built from the real thrust limit). I added a test for each and all 23 are now caught. Not mutated: the config parsing in `lib.rs` and the getter in `batch.rs`, which the Python tests cover.
+- **Not committed** (in `runs/`): the checkpoints (`m7_s1_B`, `m7_s2_B`, `m7_s3_B`, and trial A's `m7_s1_A`), the evaluation files in `runs/m7_eval/`, and the Rerun replay `runs/renders/m7_split_s_randomized_seed1.rrd` (four drones, each with its own drawn physics, 12 s, all four pass 15 gates). The pre-physics replays are kept in `runs/renders/pre_milestone7/`.
+
+## How to run it
+
+```powershell
+.venv\Scripts\Activate.ps1
+# from a milestone 6 policy, 4 to 7 minutes; it stops itself when its goal is met (note the entropy bonus 0.001):
+python -m quadrace.train --task configs\track_split_s.yaml --drone configs\drone_swift.yaml --run-name m7_s1_B --seed 1 `
+  --init-from runs\m6_s1_B\checkpoint_000280.pt --stage-goal 0.90 --stage-random-goal 0.85 `
+  --eval-every 40 --collapse-evals 5 --ent-coef 0.001 --set reset.start_line_fraction=0.2 --set randomization.scale=1.0 --total-timesteps 100000000
+# the exit test: randomized physics (scale 1), then the held-out physics (scale 1.5)
+python -m quadrace.evaluate --checkpoint <checkpoint> --task configs\track_split_s.yaml --drone configs\drone_swift.yaml --seed 50000 --episodes 1000 --set randomization.scale=1.0
+python -m quadrace.evaluate --checkpoint <checkpoint> --task configs\track_split_s.yaml --drone configs\drone_swift.yaml --seed 50000 --episodes 1000 --set randomization.scale=1.5
+# watch four drones, each with its own physics
+python -m quadrace.race_viz --checkpoint <checkpoint> --task configs\track_split_s.yaml --drone configs\drone_swift.yaml --set randomization.scale=1.0 --drones 4 --seconds 12 --rerun
+```
+
+## How the Rust code works (for explaining it)
+
+- At the start of an episode `Perturbation::sample` draws a handful of random numbers (in a fixed order, and nothing for a range of 0, so with randomization off the random stream is untouched). The result is stored in the environment.
+- `Perturbation::apply` turns the nominal drone into this episode's real drone (`DroneParams` with mass, inertia, thrust limit, motor lag and drag changed). It is cheap and is built at each step.
+- `step_race` flies 10 physics steps per policy step. For step `k` it picks which command to use (this action, the previous one's or the one before) from the delay, and calls `physics_substep_with_controller(real drone, nominal drone, ...)`: the real drone moves, but the rate controller computes its torque from the nominal one, which is the "the controller does not know" rule.
+- A gate that has moved by `s` is tested by moving the drone's path by `-s` and asking the unchanged gate (`track.event`). That one line is why the crossing rules did not have to change.
+- The observation is built from the nominal gates (or the moved ones if `gates_visible`), then noise is added to the velocity, rates and corners.
+
+## Choices worth knowing
+
+1. **The ranges are the handoff's**, not measured from a real drone. Whether real motors are 10% off, real delays 0 to 20 ms or real gate errors 10 cm is not checked here.
+2. **The delay range is the handoff's 20 ms, but the Swift paper reports a sensorimotor latency of about 40 ms.** A 40 ms delay is supported by the simulator but was not trained: flown zero-shot it drops the laps to 68% to 75% (table above).
+3. **The thrust semantics (point 1 above) decide the result.** If instead the action scale followed the drawn thrust (so a weaker drone were commanded proportionally less), the policy would never ask for what the motors cannot give, and the failures I saw would likely mostly go away. I chose the harder, more physical reading and did not test the other.
+4. **Which checkpoint.** The last checkpoint of each run (the stage's final evaluation, goal met): seed 1 update 400, seed 2 update 240, seed 3 update 160. In-run best-by-score checkpoints were earlier ones on seeds 1 and 2 (updates 280 and 120; seed 3's best is its final) and were not used.
+5. **Entropy bonus 0.001** (the PPO default), reverting milestone 6's 0.01. Logged in `docs/tuning-log.md`.
+6. **Gate numbers** on this page count from 1; logs and `crashes_by_gate` count from 0.
+
+## Not verified, or not done
+
+- **The gate shift is tested with a map error only.** `gates_visible: true` has unit tests but was never trained or evaluated end to end. With the policy blind to 0.1 m shifts on a 0.575 m window, the shift was not what broke laps, so a run with visible gates would probably change little, but I did not run it.
+- **The 85% bar is cleared by 4.5 to 5.9 points on 1,000 episodes** (about one point of sampling noise each). A different random draw could move it by about a point, not by five; the seed 30000 numbers on 200 episodes (88% to 89%) are closer to the line.
+- **The failures at 1.5 times the range** (including the light-mass quarter) were described, not explained. **Seeds 2 and 3 lose more to a 30 ms delay** (89% to 90%) than seed 1 (98%); not investigated.
+- **Why entropy 0.01 worked at milestone 6 and not here** is a guess (noise growth against noisy rewards); I tried one other value.
+- **A policy trained at 1.5 times, or with a longer delay, was not tried.** The held-out figure is zero-shot, as the handoff intends.
+- **The real drone's values** (inertia, arm length, rate limits) are still the approximate ones; randomizing mass and thrust around them does not make them right.
+- **Milestone 8** (baseline comparison, videos) is not started.

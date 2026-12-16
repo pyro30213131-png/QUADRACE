@@ -39,8 +39,10 @@ python -m quadrace.train --config configs/ppo.yaml # train hover (ask first if o
 python -m quadrace.train --task configs/track_fig8.yaml --run-name race1 [--live-view]   # train racing; --live-view streams to Rerun
 python -m quadrace.train --task configs/track_fig8.yaml --opening-scale 1.5 --init-from <path> --stage-goal 0.90 --stage-random-goal 0.90 --ent-coef 0.01   # one curriculum stage (docs/milestone-5.md)
 python -m quadrace.train --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --init-from <path> --stage-goal 0.90 --stage-random-goal 0.90 --ent-coef 0.01 --set reset.start_line_fraction=0.2   # Split-S (docs/milestone-6.md); evaluate and race_viz also need --drone configs/drone_swift.yaml
+python -m quadrace.train --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --init-from <m6 path> --stage-goal 0.90 --stage-random-goal 0.85 --ent-coef 0.001 --set reset.start_line_fraction=0.2 --set randomization.scale=1.0   # randomized physics (docs/milestone-7.md); scale 0 = off, 1 = training ranges, 1.5 = held-out
 python -m quadrace.evaluate --checkpoint <path>    # 200-episode hover evaluation
 python -m quadrace.evaluate --checkpoint <path> --task configs/track_fig8.yaml   # race evaluation (3 gates in a row, laps)
+python -m quadrace.evaluate --checkpoint <path> --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --set randomization.scale=1.5 --episodes 1000   # randomized or held-out physics (also race_viz --set)
 python -m quadrace.race_viz --checkpoint <path> --rerun   # watch a racing policy: top-down PNG, Rerun replay
 python -m quadrace.ppo_crosscheck --env CartPole-v1 --seeds 1 2 3   # PPO vs Stable-Baselines3 (also Pendulum-v1)
 python -m quadrace.viz --checkpoint <path> --rerun # watch a hover policy fly: GIF + PNG, and the Rerun viewer
@@ -51,7 +53,7 @@ Run the single-test form while iterating. Run the full suites before reporting a
 
 ## Key folders
 
-- `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (state, hover task), `race.rs` (racing task: obs, reward, ends, resets), `batch.rs` (rayon), `lib.rs` (PyO3 API).
+- `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (state, hover task), `race.rs` (racing task: obs, reward, ends, resets, delay, noise), `randomize.rs` (domain randomization draws), `batch.rs` (rayon), `lib.rs` (PyO3 API).
 - `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `curriculum.py` (curriculum stage rule), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `replay_progress.py`, `baseline.py` (the last two: milestone 8).
 - `configs/`: every physical constant and hyperparameter, as YAML.
 - `tests/`: parity and environment tests. `docs/`: status, milestone pages, tuning log.

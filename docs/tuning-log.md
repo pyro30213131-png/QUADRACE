@@ -89,3 +89,17 @@ Settings of the final recipe (`docs/milestone-6.md`): **the handoff's values, ex
 Tried and not kept: **run A** above (stopped by me at update 240 of 762, with its evidence kept in `runs/m6_s1_A`, not committed).
 
 Not changed, and not needed so far: the rate limits (10, 10, 4 rad/s, no public source), the reward weights, the observation, the curriculum (there is none on this track: it trains at the real size from the start).
+
+## 2026-12-16: randomized physics (milestone 7)
+
+Settings of the final recipe (`docs/milestone-7.md`): **milestone 6's recipe, with the entropy bonus back at the default 0.001**, trained with `randomization.scale=1.0` (the handoff's ranges, `configs/track_split_s.yaml`) from each seed's milestone 6 policy. Reward weights, network, discount, GAE lambda, clip range, learning rate 3e-4, minibatches and epochs are unchanged, and so is `reset.start_line_fraction` 0.2. The randomization ranges are the handoff's (section 8) and were not tuned.
+
+| Change | Before | After | Reason and result |
+| --- | --- | --- | --- |
+| Entropy bonus | 0.01 (milestone 6) | **0.001** | Trial A (seed 1, 0.01, 600M-step budget, which barely decays the learning rate) reached 78% laps and 89% random starts after 10M steps, then swung between 70% and 88% laps for 19 evaluations and stalled; the action noise grew from 0.42 to 2.1 over the run. With 0.001 (trial B, same seed, same start) the noise fell from 0.33 to 0.21 and the stage goal was met at update 400. Applied unchanged to seeds 2 and 3: met on the first try (updates 240 and 160). One alternative value was tried; why 0.01 stopped working is a guess. |
+| Training budget (`--total-timesteps`) | 100,000,000 (milestone 6) | 100,000,000 | Unchanged, but note trial A used 600,000,000 and so a learning rate that barely decayed; I did not separate that from the entropy change. |
+| Stage goal | 90% laps and 90% of random starts | 90% laps and **85%** of random starts passing 3 gates | The random starts are harder under random physics (the milestone 6 policies fell to 44% to 52% zero-shot), and the exit test itself is 85% laps; the bar is the stage's stopping rule, not the exit test. |
+
+Not changed, and not needed: reward terms, the observation, the action mapping, the rate limits and gains.
+
+Tried and not kept: **trial A** above (stopped itself as stalled; its checkpoints are in `runs/m7_s1_A`, not committed).
