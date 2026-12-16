@@ -26,7 +26,7 @@ import numpy as np
 import yaml
 
 from quadrace import ppo, ref_sim
-from quadrace.evaluate import with_opening_scale
+from quadrace.evaluate import with_opening_scale, with_overrides
 from quadrace.viz import _DRONE_COLORS, _circle, drone_geometry, open_in_rerun_viewer
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -367,6 +367,8 @@ def main() -> None:
     parser.add_argument("--start-noise", type=float, default=0.1)
     parser.add_argument("--scale", type=float, default=2.0, help="how much larger than life the drones are drawn")
     parser.add_argument("--opening-scale", type=float, default=None, help="scale every gate's opening (default: the task file's)")
+    parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                        help="replace a value of the task file, e.g. randomization.scale=1.0 to fly with randomized physics (each drone draws its own)")
     parser.add_argument("--rerun", action="store_true", help="also write a Rerun recording and open the viewer on it")
     parser.add_argument("--no-viewer", action="store_true", help="with --rerun: write the .rrd file but do not open the viewer")
     args = parser.parse_args()
@@ -376,13 +378,15 @@ def main() -> None:
     with open(args.drone, encoding="utf-8") as f:
         drone_cfg = yaml.safe_load(f)
     with open(args.task, encoding="utf-8") as f:
-        track_cfg = with_opening_scale(yaml.safe_load(f), args.opening_scale)
+        track_cfg = with_opening_scale(with_overrides(yaml.safe_load(f), args.overrides), args.opening_scale)
     policy, info = ppo.load_checkpoint(args.checkpoint, device="cpu")
 
     rollout = record_race_rollout(policy, drone_cfg, track_cfg, args.drones, args.seed, args.seconds, args.start, args.start_noise)
     print(f"{args.drones} drones, {rollout.time_s[-1]:.1f} s, seed {args.seed}: gates passed {rollout.gates_passed[-1].tolist()}, "
           f"peak speed {rollout.speed.max():.1f} m/s, ended early: {int((rollout.ended_at >= 0).sum())}")
     label = f"Race policy ({args.checkpoint.parent.name}, update {info['update']}), deterministic, openings {track_cfg['opening_scale']}x"
+    if track_cfg.get("randomization", {}).get("scale"):
+        label += f", randomized physics x{track_cfg['randomization']['scale']:g}"
     render_top_down(rollout, track_cfg, args.out, title=label)
     print(f"saved {args.out}")
     if args.rerun:

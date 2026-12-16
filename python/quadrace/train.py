@@ -200,7 +200,9 @@ def main() -> None:
     # evaluate.py defaults to configs/drone.yaml: a run trained on another drone must say so, or the hint
     # would score it on the wrong drone.
     drone_option = f" --drone {args.drone}" if args.drone.resolve() != (REPO_ROOT / "configs" / "drone.yaml").resolve() else ""
-    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{drone_option}{scale_option}")
+    # A run trained with randomized physics is scored with it too (milestone 7); other overrides are not carried over.
+    physics_options = "".join(f" --set {text}" for text in args.overrides if text.startswith("randomization."))
+    print(f"evaluate it with:  python -m quadrace.evaluate --checkpoint {checkpoints[-1]} --task {args.task}{drone_option}{scale_option}{physics_options}")
 
 
 if __name__ == "__main__":

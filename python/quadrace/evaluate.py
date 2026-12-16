@@ -207,6 +207,7 @@ def evaluate_race(
         "start": start,
         "start_noise_m": start_noise if start == "start_line" else None,
         "opening_scale": track_cfg["opening_scale"],
+        "randomization_scale": track_cfg.get("randomization", {}).get("scale", 0.0),
         "num_gates": num_gates,
         "gates_in_a_row_required": RACE_GATES_IN_A_ROW,
         "three_gates_rate": float(three_in_a_row.mean()),
@@ -231,6 +232,12 @@ def evaluate_race(
     }
 
 
+def randomization_note(result: dict) -> str:
+    """The suffix of a report's first line that says the physics was randomized (milestone 7); empty when it was not."""
+    scale = result["randomization_scale"]
+    return f", randomized physics at scale {scale:g}" if scale else ""
+
+
 def report_race(args: argparse.Namespace, policy: ppo.Policy, info: dict, drone_cfg: dict, track_cfg: dict) -> None:
     """Run the race evaluation and print it."""
     result = evaluate_race(policy, drone_cfg, track_cfg, args.episodes, args.seed, args.start, args.start_noise)
@@ -239,7 +246,7 @@ def report_race(args: argparse.Namespace, policy: ppo.Policy, info: dict, drone_
     result["checkpoint_git"] = info["git"]
     where = "the start line" if result["start"] == "start_line" else "random training starts"
     print(f"race evaluation of {args.checkpoint.name} (update {info['update']}), {result['episodes']} episodes from {where}, "
-          f"seed {result['seed']}, openings {result['opening_scale']}x")
+          f"seed {result['seed']}, openings {result['opening_scale']}x" + randomization_note(result))
     print(f"  {RACE_GATES_IN_A_ROW} gates in a row: {result['three_gates_count']}/{result['episodes']} = {result['three_gates_rate']:.1%} "
           f"(need {RACE_PASS_RATE:.0%}: {'MET' if result['meets_exit_test'] else 'not met'})")
     gates = result["gates_passed"]
@@ -268,6 +275,8 @@ def main() -> None:
     parser.add_argument("--start", choices=("start_line", "random_gate"), default="start_line", help="race only")
     parser.add_argument("--start-noise", type=float, default=RACE_START_NOISE_M, help="race only: metres; 0 is the exact start")
     parser.add_argument("--opening-scale", type=float, default=None, help="race only: scale every gate's opening (default: the task file's)")
+    parser.add_argument("--set", dest="overrides", action="append", default=[], metavar="KEY=VALUE",
+                        help="race only: replace a value of the task file, e.g. randomization.scale=1.5 (the held-out physics); repeatable")
     parser.add_argument("--out", type=Path, default=None, help="also write the result as JSON here")
     args = parser.parse_args()
 
@@ -277,10 +286,10 @@ def main() -> None:
         task_cfg = yaml.safe_load(f)
     policy, info = ppo.load_checkpoint(args.checkpoint, device=args.device)
     if task_cfg["task"] == "race":
-        report_race(args, policy, info, drone_cfg, with_opening_scale(task_cfg, args.opening_scale))
+        report_race(args, policy, info, drone_cfg, with_opening_scale(with_overrides(task_cfg, args.overrides), args.opening_scale))
         return
-    if args.opening_scale is not None:
-        raise SystemExit("--opening-scale is for the race task")
+    if args.opening_scale is not None or args.overrides:
+        raise SystemExit("--opening-scale and --set are for the race task")
     result = evaluate_hover(policy, drone_cfg, task_cfg, args.episodes, args.seed)
     result["checkpoint"] = str(args.checkpoint)
     result["checkpoint_update"] = info["update"]
