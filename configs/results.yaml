@@ -72,3 +72,13 @@ progress:
     - {label: "Randomized physics, {steps}M more steps", checkpoint: runs/m7_s1_B/checkpoint_000400.pt}
     - {label: "Fine-tuned at 1.5x, {steps}M more steps", checkpoint: runs/m7w_s1/checkpoint_000640.pt}
     - {label: "Hand-written baseline, 8 m/s", baseline_speed: 8.0}
+
+# The 3D replay GIFs (python -m quadrace.replay_3d): the final policy of training seed 1 on each track, flown once from
+# the exact start line with nominal physics. `laps` is how many laps the clip shows (the figure-8 lap is short).
+# The figure-8 policy is flown with the openings at 1.0 (the track file's own default is the 2.0 curriculum start).
+replay_3d:
+  seed: 2026
+  seconds: 20.0
+  tracks:
+    - {name: split_s, title: "Split-S: the fine-tuned policy", track: configs/track_split_s.yaml, drone: configs/drone_swift.yaml, checkpoint: runs/m7w_s1/checkpoint_000640.pt, laps: 1}
+    - {name: figure8, title: "Figure-8: the final policy", track: configs/track_fig8.yaml, drone: configs/drone.yaml, opening_scale: 1.0, checkpoint: runs/m5_s1_x1.0_E3/checkpoint_000400.pt, laps: 2}
