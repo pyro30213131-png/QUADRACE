@@ -1,6 +1,6 @@
 # Milestone 8: results, plots, videos, README
 
-> **Milestone 8 is built, and one item of its exit test is open.** The README now shows the results over 3 seeds, the measured benchmark number and the CI badge, and `docs/writeup.md` is the write-up the handoff asks for. The two videos exist (as GIFs, on this machine only) but are not in the repository: `CLAUDE.md` says not to commit videos or `.rrd` files. The README shows a still frame of each. Where the videos should live is your decision (see "Open questions").
+> **Milestone 8 is built.** The README shows the results over 3 seeds, the measured benchmark number and the CI badge, and `docs/writeup.md` is the write-up the handoff asks for. The two videos and the Rerun recording are GIFs and an `.rrd` file, kept out of git (`CLAUDE.md`) and hosted as assets of the GitHub release `milestone-8` (your decision, 2026-12-17); the README embeds the GIFs from there and keeps a still frame of each in `docs/images/`. The exit test is met once that release is published (see STATUS.md).
 
 ## What was built
 
@@ -102,7 +102,7 @@ ffmpeg is not installed, so the videos are GIFs (about 2 to 3 MB each). The code
 4. **The baseline speed is not hidden.** The handoff's "fixed low speed" has no number; both readings of the 2 times target are shown above, and every speed is in the results.
 5. **The figure colours** use three validated, colour-blind-separated hues (blue, orange, aqua) and every figure prints its numbers or uses direct labels, because orange and aqua on white give a contrast warning from the palette check.
 6. **The benchmark figure uses the median of three runs** rather than the best, because the best single run would flatter the code and a laptop's speed drifts.
-7. **Still frames are committed, videos are not.** The two still PNGs are figures like the others; the GIFs and the `.rrd` stay out of git, as `CLAUDE.md` says.
+7. **Still frames are committed, videos are not.** The two still PNGs are figures like the others and the README's fallback; the GIFs and the `.rrd` stay out of git, as `CLAUDE.md` says, and are release assets.
 
 ## What is approximate or not proven
 
@@ -110,7 +110,7 @@ The full list is in `docs/writeup.md`. The ones that change how to read this pag
 
 ## Open questions
 
-1. **Where should the videos and the interactive replay live?** The exit test says "both videos" in the README. Options: attach the GIFs and the `.rrd` to a GitHub release (public, so your call), commit one small GIF with your OK, or keep them local with the README showing the stills and the commands. The README currently shows the stills.
+1. **Decided 2026-12-17: the videos and the Rerun recording live as assets of a GitHub release, `milestone-8`.** The README links and embeds them from there. The interactive replay is the `.rrd` file (download and `rerun final_lap.rrd`); I did not test Rerun's web viewer with a link to the asset, and GitHub's asset hosting may block it.
 2. **Install ffmpeg for MP4?** The smallest build (`Gyan.FFmpeg.Essentials`, a portable zip from GitHub, no admin rights) is 109.5 MB, over the 100 MB ask-first threshold. GIFs work without it.
 3. **Which baseline speed is "the baseline"?** I report 4 m/s (3.5 times) and the strongest reliable speed (2.1 times).
 4. **Publish the nine final checkpoints?** They are about 1.8 MB each, but `CLAUDE.md` says not to commit checkpoints. A release attachment would let others reproduce the table.

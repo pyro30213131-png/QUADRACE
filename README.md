@@ -4,9 +4,9 @@
 
 A batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. A small neural network sees the drone's own state and the next two gates (no camera), commands thrust and body rates 50 times a second, and learns to race a figure-8 and the Swift paper's Split-S track in simulation. State-based only: no hardware, and nothing here has been flown on a real drone.
 
-![The final lap of the fine-tuned Split-S policy, from above and from the side](docs/images/final_lap_last_frame.png)
+![The final lap of the fine-tuned Split-S policy, from above and from the side](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.gif)
 
-*One lap of a trained policy on the Split-S track (5.52 s, up to about 20 m/s), seen from above and from the side; colour is speed.*
+*One lap of a trained policy on the Split-S track (5.52 s, up to about 20 m/s), seen from above and from the side; colour is speed. ([Still frame](docs/images/final_lap_last_frame.png), for when the animation does not load.)*
 
 ## Results
 
@@ -35,11 +35,13 @@ Every number below comes from one command (`python -m quadrace.results`, [docs/m
 
 ## Watching it
 
-`python -m quadrace.replay_progress` flies eight snapshots (an untrained network, the figure-8 policy on the new track, three checkpoints of the Split-S training, the randomized-physics policy, the fine-tuned policy and the baseline), writes the training-progress video and the final-lap video, and records the final lap for Rerun. The still below is the last frame of the training-progress video: each panel is one deterministic flight from the same start.
+`python -m quadrace.replay_progress` flies eight snapshots (an untrained network, the figure-8 policy on the new track, three checkpoints of the Split-S training, the randomized-physics policy, the fine-tuned policy and the baseline), writes the training-progress video and the final-lap video, and records the final lap for Rerun. Each panel is one deterministic flight from the same start; a panel turns green with the lap time when the lap is finished and red with the cause when the drone crashes.
 
-![The training-progress video, last frame: eight panels from an untrained network to the fine-tuned policy and the baseline](docs/images/training_progress_last_frame.png)
+![The training-progress video: eight panels from an untrained network to the fine-tuned policy and the baseline](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/training_progress.gif)
 
-The videos themselves (GIFs, about 2 to 3 MB each) and the Rerun recording are not in the repository: the project rules keep videos and `.rrd` files out of git. Make them with the command above, or watch a policy live with `python -m quadrace.race_viz --checkpoint <path> --rerun` (hover: `python -m quadrace.viz --checkpoint <path> --rerun`; `train.py --live-view` streams a race policy while it trains). The lap video's counter reads 9 at the end because a lap is 8 gate passes and the clip runs one second past it.
+*([Last frame as a still](docs/images/training_progress_last_frame.png).)*
+
+The videos and the Rerun recording are attached to the [milestone-8 release](https://github.com/pyro30213131-png/QUADRACE/releases/tag/milestone-8) and are not part of the repository (the project rules keep videos and `.rrd` files out of git): [training_progress.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/training_progress.gif) (2.8 MB), [final_lap.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.gif) (1.6 MB) and the interactive Rerun replay of the final lap, [final_lap.rrd](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.rrd) (0.6 MB; download it and run `rerun final_lap.rrd`, with rerun-sdk 0.43.2 as pinned below). Make them yourself with the command above, or watch a policy live with `python -m quadrace.race_viz --checkpoint <path> --rerun` (hover: `python -m quadrace.viz --checkpoint <path> --rerun`; `train.py --live-view` streams a race policy while it trains). The lap video's counter reads 9 at the end because a lap is 8 gate passes and the clip runs one second past it.
 
 ## Speed
 
