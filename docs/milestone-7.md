@@ -83,7 +83,45 @@ Of the 1,000 scale-1 episodes, 171 (seed 1), 225 (seed 2) and 214 (seed 3) ended
 | Delay 0 to 40 ms (beyond the handoff) | 75% | 68% | 69% |
 | Each of mass, inertia, motor lag, drag, gate positions, observation noise | 97% to 100% / 94.5% to 100% | 100% / 100% | 100% / 99% to 100% |
 
-**So the one real limit is the motors' strength.** With the controller sending commands as if the motors were nominal, a drone whose motors are 5% to 10% weaker cannot follow the policy's hardest thrust demands, and about a third of those laps fail; everything else (mass, inertia, motor lag, drag, 0.1 m gate errors, noise) the policies already shrug off, and delay up to 20 ms too. At 1.5 times, the thrust range reaches -15% and part of the loss is the same effect (the lowest quarter completes only 16% to 21% of laps); at 1.5 times the lightest quarter of masses also does badly (38% to 44%), which I did not look into. These are descriptions of where laps end, not causal tests (I did not fix all the other draws and vary one).
+**So the one real limit is the motors' strength** (but see "Follow-up: the waypoint baseline on weak motors" below: a slow controller flies the weakest motors without trouble, so it is a limit of flying fast, not of flying). With the controller sending commands as if the motors were nominal, a drone whose motors are 5% to 10% weaker cannot follow the policy's hardest thrust demands, and about a third of those laps fail; everything else (mass, inertia, motor lag, drag, 0.1 m gate errors, noise) the policies already shrug off, and delay up to 20 ms too. At 1.5 times, the thrust range reaches -15% and part of the loss is the same effect (the lowest quarter completes only 16% to 21% of laps); at 1.5 times the lightest quarter of masses also does badly (38% to 44%), which I did not look into. These are descriptions of where laps end, not causal tests (I did not fix all the other draws and vary one).
+
+## Follow-up (2026-12-17): laps by motor strength, and the waypoint baseline on weak motors
+
+You decided to keep the nominal action mapping with the true thrust drawn per episode (no scaling of the actions by the draw), asked for laps by thrust quartile, and asked for the waypoint baseline to be run on the weakest quartile before anything is tuned. **Nothing was tuned, retrained or changed in the simulator.** New code: `python/quadrace/baseline.py` (the milestone 8 baseline, built early at your request; it is the same controller the race tests always used, `GateChaser`, moved into the package) and `by_max_thrust_quartile` in the race evaluation's result (`evaluate_race`, printed by `evaluate.py` and `baseline.py`); 11 new tests in `tests/test_baseline.py`.
+
+The four quartiles are the four equal quarters of the drawn thrust range, weakest first: at training width the thrust factor is 0.90 to 0.95, 0.95 to 1.00, 1.00 to 1.05 and 1.05 to 1.10 times nominal. 2,000 start-line episodes, fresh seed 60000, every episode with its own random physics, the same episodes for every controller. In brackets: the 95% interval (Wilson).
+
+**The trained policies, laps by motor strength (training-width physics, everything randomized):**
+
+| Seed | Weakest quarter (0.90 to 0.95) | 0.95 to 1.00 | 1.00 to 1.05 | Strongest (1.05 to 1.10) | All |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **69.6%** (332/477) [65 to 74] | 98.0% (535/546) | 97.6% (452/463) | 96.7% (497/514) | 90.8% |
+| 2 | **60.6%** (289/477) [56 to 65] | 96.2% (525/546) | 99.6% (461/463) | 98.2% (505/514) | 89.0% |
+| 3 | **57.7%** (275/477) [53 to 62] | 96.2% (525/546) | 98.7% (457/463) | 97.7% (502/514) | 87.9% |
+
+The weakest quarter is where the laps are lost, as before (the earlier quarters of 1,000 episodes gave 66% to 67%; this larger set gives 58% to 70%, so the seeds differ more than I wrote). The overall rates (87.9% to 90.8%) are a little below the seed 50000 exit-test numbers (89.5% to 90.9%), within the sampling noise of about 1 point each; seed 3 is the lowest, 2.9 points above the 85% bar.
+
+At held-out width (1.5; quarters 0.85 to 0.925, ..., 1.075 to 1.15): weakest quarter 14.5%, 16.8%, 12.8% (seeds 1, 2, 3); the other three quarters 73%, 80% to 82% and 73% to 74%; all 61.4%, 61.7%, 60.2%. **So at 1.5 times the strongest motors do not rescue the policy either (about 73%): beyond the weak-motor effect, the wider mass, delay and other ranges cost it too**, which I did not separate.
+
+**The waypoint baseline** (fixed speed, the nominal action mapping, it sees the same noisy observation and cannot know the drawn drone), same episodes. Laps by motor strength:
+
+| Baseline speed | Mean lap (all draws) | Weakest quarter | Other three quarters | All | At 1.5 times: weakest quarter / all |
+| --- | --- | --- | --- | --- | --- |
+| 3 m/s | 26.2 s | 99.8% (476/477) | 99.6% to 99.8% | 99.7% | 68.1% / 67.5% (mostly the 30 s limit: a 3 m/s lap takes about 26 s and heavier or draggier draws take longer, plus 5.6% crashes, mostly at gate 7, and 3.7% stalls) |
+| **4 m/s** | 20.5 s | **100%** (477/477) | 100% | 100% | 96.0% / 96.8% |
+| **5 m/s** | 17.1 s | **100%** (477/477) | 100% | 100% | 99.0% / 99.3% |
+| 6 m/s | 14.9 s | **96.6%** (461/477) | 100% | 99.2% | 72.1% / 90.6% |
+
+With randomization off the baseline completes 200 of 200 laps at 3, 4, 5 and 6 m/s (24.5, 19.2, 16.0 and 14.0 s).
+
+**What this shows (and does not).**
+
+- **The weakest motors are flyable.** A simple controller at 4 to 5 m/s completes every lap in the weakest quarter at training width, and 96% to 99% of them at 1.5 times. So 5% to 10% weaker motors are not a hard physical limit of this drone on this track; the policies lose their laps in that quarter because they fly the track at 19 to 22 m/s (peak) near the thrust limit with no way to see how strong their motors are. Only at 6 m/s does the baseline itself start to lose weak-motor laps (96.6%; 72% at 1.5 times), which fits a speed-versus-thrust limit rather than a controller trick.
+- **The policies are 2.6 to 3.7 times faster than the baseline** (mean lap 5.57 to 5.68 s against 14.9 s at 6 m/s, 17.1 s at 5 m/s, 20.5 s at 4 m/s). Which speed counts as "the baseline" for milestone 8's "at least 2 times faster" is not decided; at its fastest completing speed (6 m/s) the ratio is 2.6.
+- **That is a speed-against-reliability trade, not a free fix.** The baseline's 100% is bought with a 20 s lap; I have not tested how fast a policy can fly the weakest quarter reliably. It also points at ways to tune later (a policy that keeps thrust margin; training that over-samples weak motors); none was tried.
+- **Thrust-only randomization is off-distribution, so I do not use it.** I also ran the policies with only the thrust drawn (everything else off, which also removes drag entirely, since drag is off in the drone file and the training had it from 0 to 2 times 0.3 N s/m): weakest quarter 56%, 10% and 35% for seeds 1 to 3, and the other quarters mostly 100%. That is worse than with everything randomized and I did not look into why; I am recording it because it shows how tied the policies are to the training mix (with randomization off entirely they fly 200 of 200 laps). The baseline in the same runs is at 100% everywhere at every speed.
+
+Files (not committed): `runs/m7_eval/thrust_quartiles.json` holds every number above.
 
 ## What happened, including what did not work
 
@@ -134,7 +172,7 @@ python -m quadrace.race_viz --checkpoint <checkpoint> --task configs\track_split
 
 1. **The ranges are the handoff's**, not measured from a real drone. Whether real motors are 10% off, real delays 0 to 20 ms or real gate errors 10 cm is not checked here.
 2. **The delay range is the handoff's 20 ms, but the Swift paper reports a sensorimotor latency of about 40 ms.** A 40 ms delay is supported by the simulator but was not trained: flown zero-shot it drops the laps to 68% to 75% (table above).
-3. **The thrust semantics (point 1 above) decide the result.** If instead the action scale followed the drawn thrust (so a weaker drone were commanded proportionally less), the policy would never ask for what the motors cannot give, and the failures I saw would likely mostly go away. I chose the harder, more physical reading and did not test the other.
+3. **The thrust semantics (point 1 above) decide the result, and you confirmed them on 2026-12-17:** keep the nominal action mapping, with the true thrust drawn per episode, and do not scale the actions by the draw. If the action scale had followed the drawn thrust, the policy would never ask for what the motors cannot give and the failures would likely mostly go away; that reading was not tested and is not planned.
 4. **Which checkpoint.** The last checkpoint of each run (the stage's final evaluation, goal met): seed 1 update 400, seed 2 update 240, seed 3 update 160. In-run best-by-score checkpoints were earlier ones on seeds 1 and 2 (updates 280 and 120; seed 3's best is its final) and were not used.
 5. **Entropy bonus 0.001** (the PPO default), reverting milestone 6's 0.01. Logged in `docs/tuning-log.md`.
 6. **Gate numbers** on this page count from 1; logs and `crashes_by_gate` count from 0.
@@ -143,7 +181,7 @@ python -m quadrace.race_viz --checkpoint <checkpoint> --task configs\track_split
 
 - **The gate shift is tested with a map error only.** `gates_visible: true` has unit tests but was never trained or evaluated end to end. With the policy blind to 0.1 m shifts on a 0.575 m window, the shift was not what broke laps, so a run with visible gates would probably change little, but I did not run it.
 - **The 85% bar is cleared by 4.5 to 5.9 points on 1,000 episodes** (about one point of sampling noise each). A different random draw could move it by about a point, not by five; the seed 30000 numbers on 200 episodes (88% to 89%) are closer to the line.
-- **The failures at 1.5 times the range** (including the light-mass quarter) were described, not explained. **Seeds 2 and 3 lose more to a 30 ms delay** (89% to 90%) than seed 1 (98%); not investigated.
+- **The failures at 1.5 times the range** (including the light-mass quarter, and the strongest-motor quarter at 73%) were described, not explained. **Seeds 2 and 3 lose more to a 30 ms delay** (89% to 90%) than seed 1 (98%); not investigated.
 - **Why entropy 0.01 worked at milestone 6 and not here** is a guess (noise growth against noisy rewards); I tried one other value.
 - **A policy trained at 1.5 times, or with a longer delay, was not tried.** The held-out figure is zero-shot, as the handoff intends.
 - **The real drone's values** (inertia, arm length, rate limits) are still the approximate ones; randomizing mass and thrust around them does not make them right.
