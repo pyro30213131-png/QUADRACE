@@ -9,10 +9,11 @@
 | One results command | `python/quadrace/results.py`, `configs/results.yaml` | Flies every policy and the baseline on a fresh seed (80000) and writes every number in the README as JSON and Markdown tables. The spec file names the checkpoints, the conditions and the bars, so nothing is typed by hand. |
 | Plots | `python/quadrace/plots.py` | Five figures from the results file, the training logs and the benchmark record. |
 | Training-progress video, lap video, Rerun recording | `python/quadrace/replay_progress.py` | Eight snapshots (untrained network, figure-8 policy, three Split-S checkpoints, the randomized policy, the fine-tuned policy, the baseline) each flown once from the evaluation start; plus the final lap seen from above and the side; plus a `.rrd` of that lap. |
+| 3D replay clips | `python/quadrace/replay_3d.py`, `replay_3d:` in `configs/results.yaml` | The final policy of seed 1 on each track, flown once from the start line and drawn in 3D with matplotlib: gates as frames (orange for the one being flown at), the trail coloured by speed with its shadow on the ground, the drone four times its size, a camera that swings around the track. The Split-S clip is one lap (5.52 s) and the figure-8 clip two (3.44 s and 3.38 s). They are the README's top images. Rerun cannot write frames from a script, so these are not Rerun captures; the Rerun replay is still `final_lap.rrd`. Added after the milestone's exit test, for the README rewrite. |
 | Benchmark | `crates/quadsim/benches/step.rs` | The race benchmark now runs at 1, 2, 4, 8 and 16 threads (it had 1 and 16). |
 | Write-up | `docs/writeup.md` | The dynamics, the reward, how it was trained, what failed and what fixed it, what is approximate. |
 
-50 new tests (`test_results.py` 20, `test_plots.py` 14, `test_replay_progress.py` 16) cover the table maths, the figure data (including stitching a training curve across stages and skipping the "stop" record at the end of each log), the video code (including a fake rollout, the status text, GIF writing) and the spec checks.
+50 new tests (`test_results.py` 20, `test_plots.py` 14, `test_replay_progress.py` 16) cover the table maths, the figure data (including stitching a training curve across stages and skipping the "stop" record at the end of each log), the video code (including a fake rollout, the status text, GIF writing) and the spec checks. The 3D clips added 12 more (`test_replay_3d.py`: finding the laps, cutting the clip, drawing a gate, the camera, writing a GIF, the spec).
 
 ## How to run it
 
@@ -20,6 +21,7 @@
 python -m quadrace.results --out runs/m8/results.json --markdown runs/m8/results.md   # about 5 minutes; --from-json PATH rebuilds the tables without flying
 python -m quadrace.plots                                                              # the five figures, to runs/m8/figs
 python -m quadrace.replay_progress --out runs/m8/video                                # GIFs (MP4 if ffmpeg is installed), the lap video and final_lap.rrd; about 2 minutes
+python -m quadrace.replay_3d --out runs/m8/video3d                                    # the two 3D clips for the README (split_s_3d.gif, figure8_3d.gif); about 40 seconds
 cargo bench -p quadsim                                                                # the simulator benchmark
 ```
 

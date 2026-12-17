@@ -4,7 +4,7 @@ Last updated: 2026-12-17.
 
 ## Current milestone
 
-**Milestone 8 (results, plots, videos, README): done on 2026-12-17; pushed, and the release `milestone-8` is published.** Page: `docs/milestone-8.md`. The write-up the handoff asks for is `docs/writeup.md`. Milestones 0 to 7 are done and pushed; CI run #11 on `8182dc7` passed on Ubuntu and Windows. Milestone 8 is pushed (`ea7249b`) and its CI run #12 passed on Ubuntu and Windows.
+**Milestone 8 (results, plots, videos, README): done on 2026-12-17; pushed, and the release `milestone-8` is published.** Page: `docs/milestone-8.md`. The write-up the handoff asks for is `docs/writeup.md`. Milestones 0 to 7 are done and pushed; CI run #11 on `8182dc7` passed on Ubuntu and Windows. Milestone 8 is pushed (`ea7249b`) and its CI run #12 passed on Ubuntu and Windows. **After the exit test (2026-12-17, owner's request):** the README was rewritten (QUADRACE in capitals, two charts instead of four, and two 3D clips from the new `python -m quadrace.replay_3d` at the top). Those two GIFs, `split_s_3d.gif` and `figure8_3d.gif` (in `runs/m8/video3d/`, not committed), must be attached to the `milestone-8` release before the README is pushed, or its top images show as broken.
 
 Exit test (handoff section 10): "README shows results over 3 seeds, both videos, benchmark number, CI badge".
 
@@ -62,7 +62,7 @@ Measured on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.4), 2026-12-16
 
 | Check | Result |
 | --- | --- |
-| `pytest -q` (2026-12-17, after milestone 8) | **424 passed** in 207 s (374 before, plus 50 for the results, plots and video code) |
+| `pytest -q` (2026-12-17, after the 3D clips) | **436 passed** in 185 s (374 before milestone 8, plus 50 for the results, plots and video code, plus 12 for the 3D clips) |
 | `pytest -q` (2026-12-16, milestone 7) | 374 passed in 157 s (325 before milestone 7, plus 14 for the reference simulator's delay and randomized drones, 24 for the Rust randomization, the evaluation and the viewer, and 11 for the baseline and the motor-strength quartiles) |
 | `cargo test -p quadsim` | 172 passed, 0 failed (13 randomization, 66 racing task, 22 gates, the rest earlier) |
 | Randomized Split-S evaluation, scale 1, seeds 1, 2, 3 (1,000 episodes, seed 50000) | laps 90.9%, 89.9%, 89.5% (need 85%). Held-out scale 1.5: 61.3%, 61.9%, 61.5%. Randomization off: 200 / 200 laps, random starts 98.1%, 96.9%, 97.4%. NumPy recount agrees on 2,999 or more of every 3,000 lap verdicts. Details in `docs/milestone-7.md`. |

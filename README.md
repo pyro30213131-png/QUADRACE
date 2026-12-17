@@ -1,12 +1,15 @@
-# quadrace
+# QUADRACE
 
 [![CI](https://github.com/pyro30213131-png/QUADRACE/actions/workflows/ci.yml/badge.svg)](https://github.com/pyro30213131-png/QUADRACE/actions/workflows/ci.yml)
 
-A batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. A small neural network sees the drone's own state and the next two gates (no camera), commands thrust and body rates 50 times a second, and learns to race a figure-8 and the Swift paper's Split-S track in simulation. State-based only: no hardware, and nothing here has been flown on a real drone.
+QUADRACE is a batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. A small neural network sees the drone's own state and the next two gates (no camera), commands thrust and body rates 50 times a second, and learns to race a figure-8 and the Swift paper's Split-S track in simulation. State-based only: no hardware, and nothing here has been flown on a real drone.
 
-![The final lap of the fine-tuned Split-S policy, from above and from the side](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.gif)
+<p align="center">
+  <img src="https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/split_s_3d.gif" width="49%" alt="3D replay of the fine-tuned policy flying one lap of the Split-S track">
+  <img src="https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/figure8_3d.gif" width="49%" alt="3D replay of the final policy flying two laps of the figure-8 track">
+</p>
 
-*One lap of a trained policy on the Split-S track (5.52 s, up to about 20 m/s), seen from above and from the side; colour is speed. ([Still frame](docs/images/final_lap_last_frame.png), for when the animation does not load.)*
+*Left: the Split-S, one lap in 5.52 s. Right: the figure-8, two laps (3.44 s and 3.38 s). Orange is the gate the drone is flying at; the trail is coloured by speed (up to about 20 m/s, darker is faster) and its pale shadow on the ground shows the height. The drone is drawn four times its real size. These are 3D drawings of simulated flights. Stills, for when the animation does not load: [Split-S](docs/images/split_s_3d_last_frame.png), [figure-8](docs/images/figure8_3d_last_frame.png).*
 
 ## Results
 
@@ -31,9 +34,17 @@ Every number below comes from one command (`python -m quadrace.results`, [docs/m
 
 **Where it is weak.** Most of the laps lost under randomized physics are in the quarter of episodes with the weakest motors (thrust 0.90 to 0.95 of nominal): 62% of laps there, against 97% to 99% in the other three quarters. The policy cannot see its own thrust. Fine-tuning at wider ranges lifts that quarter to 84% and the 2.0-times held-out laps from about 31% to about 61%, at the price of a lap about 0.07 s slower. The hand-written baseline flies that quarter in every lap, but at 3.5 times the lap time. This is a limit of flying fast, not a hard physical limit ([docs/milestone-7.md](docs/milestone-7.md)).
 
-![Laps by motor strength](docs/images/results_weak_motors.png)
+| Split-S, laps completed in the weakest quarter of motors | At the training ranges | At 2.0 times the ranges |
+| --- | --- | --- |
+| Policies at the handoff's ranges | 62% | 3% |
+| Policies fine-tuned at 1.5 times the ranges | 84% | 23% |
+| Waypoint baseline, 4 m/s | 100% | 87% |
+
+*Pooled over the three seeds, 3,000 episodes. In the other three quarters the fine-tuned policies complete 98% to 100% of laps.*
 
 ## Watching it
+
+The two clips at the top come from `python -m quadrace.replay_3d`: the final policy of one training seed on each track, flown once from the start line with nominal physics. (They are drawn with matplotlib; Rerun's viewer cannot write frames from a script. The interactive 3D replay in Rerun is the `.rrd` file below.)
 
 `python -m quadrace.replay_progress` flies eight snapshots (an untrained network, the figure-8 policy on the new track, three checkpoints of the Split-S training, the randomized-physics policy, the fine-tuned policy and the baseline), writes the training-progress video and the final-lap video, and records the final lap for Rerun. Each panel is one deterministic flight from the same start; a panel turns green with the lap time when the lap is finished and red with the cause when the drone crashes.
 
@@ -41,20 +52,25 @@ Every number below comes from one command (`python -m quadrace.results`, [docs/m
 
 *([Last frame as a still](docs/images/training_progress_last_frame.png).)*
 
-The videos and the Rerun recording are attached to the [milestone-8 release](https://github.com/pyro30213131-png/QUADRACE/releases/tag/milestone-8) and are not part of the repository (the project rules keep videos and `.rrd` files out of git): [training_progress.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/training_progress.gif) (2.8 MB), [final_lap.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.gif) (1.6 MB) and the interactive Rerun replay of the final lap, [final_lap.rrd](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.rrd) (0.6 MB; download it and run `rerun final_lap.rrd`, with rerun-sdk 0.43.2 as pinned below). Make them yourself with the command above, or watch a policy live with `python -m quadrace.race_viz --checkpoint <path> --rerun` (hover: `python -m quadrace.viz --checkpoint <path> --rerun`; `train.py --live-view` streams a race policy while it trains). The lap video's counter reads 9 at the end because a lap is 8 gate passes and the clip runs one second past it.
+The clips and the Rerun recording are attached to the [milestone-8 release](https://github.com/pyro30213131-png/QUADRACE/releases/tag/milestone-8) and are not part of the repository (the project rules keep videos and `.rrd` files out of git):
+
+- [split_s_3d.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/split_s_3d.gif) (4.6 MB) and [figure8_3d.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/figure8_3d.gif) (4.9 MB): the two clips at the top.
+- [training_progress.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/training_progress.gif) (2.8 MB): the eight-panel video above.
+- [final_lap.gif](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.gif) (1.6 MB): the Split-S lap from above and from the side.
+- [final_lap.rrd](https://github.com/pyro30213131-png/QUADRACE/releases/download/milestone-8/final_lap.rrd) (0.6 MB): the same lap as an interactive Rerun replay. Download it and run `rerun final_lap.rrd` (rerun-sdk 0.43.2, as pinned below).
+
+Make them yourself with the commands above, or watch a policy live with `python -m quadrace.race_viz --checkpoint <path> --rerun` (hover: `python -m quadrace.viz --checkpoint <path> --rerun`; `train.py --live-view` streams a race policy while it trains).
 
 ## Speed
 
 Measured on one laptop (Intel i5-13450HX, 16 threads, release build), median of three runs; one "step" is one 50 Hz policy step of one drone (ten physics steps).
 
-| | 1 thread | 16 threads |
-| --- | --- | --- |
-| Physics only (16,384 drones) | 0.64 million steps/s | **4.85 million steps/s** |
-| The full racing task (2,048 drones: gates, observations, reward, resets) | 0.60 million | **2.75 million** |
+| Million steps per second | 1 thread | 2 | 4 | 8 | 16 threads |
+| --- | --- | --- | --- | --- | --- |
+| Physics only (16,384 drones) | 0.64 | 1.20 | 2.47 | 3.95 | **4.85** |
+| The full racing task (2,048 drones: gates, observations, reward, resets) | 0.60 | 0.92 | 1.57 | 2.55 | **2.75** |
 
 Training end to end (the network on the RTX 4050, the simulator on the CPU threads) runs at about **217,000 steps per second** on a run with nothing else going on. The simulator agrees with the NumPy reference to about 1e-14 after one second of flight on 100 random states ([docs/milestone-2.md](docs/milestone-2.md)), and results do not depend on the thread count.
-
-![Simulator throughput by thread count](docs/images/results_benchmark.png)
 
 ## How it was built
 
@@ -112,7 +128,7 @@ Cargo.toml                 Cargo workspace
 pyproject.toml             maturin build configuration
 crates/quadsim/            the Rust simulator (physics, gates, the hover and race tasks, batching, PyO3 API, benchmark)
 python/quadsim/            thin Python package that re-exports the compiled module
-python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py, monitor.py), viz.py and race_viz.py (watch a policy fly), baseline.py (the waypoint baseline), results.py, plots.py and replay_progress.py (milestone 8)
+python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py, monitor.py), viz.py and race_viz.py (watch a policy fly), baseline.py (the waypoint baseline), results.py, plots.py, replay_progress.py and replay_3d.py (milestone 8)
 configs/                   every physical constant and hyperparameter, as YAML
 tests/                     Python tests
 docs/                      status, milestone pages, tuning log
