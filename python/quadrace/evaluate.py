@@ -166,6 +166,10 @@ def evaluate_race(
     env = QuadVecEnv(episodes, drone_cfg, cfg, seed=seed)
     num_gates = int(env.sim.num_gates)
     obs = env.reset(seed=seed)
+    # How strong each drone's motors are in the episode it starts with (milestone 7: the drawn maximum thrust, as a
+    # factor on the nominal). Every drone is scored on its first episode only, so this is read once, right after the reset.
+    thrust_factor = env.sim.episode_physics()[0][:, 2]
+    thrust_range = cfg.get("randomization", {}).get("thrust_max", 0.0) * cfg.get("randomization", {}).get("scale", 0.0)
 
     active = np.ones(episodes, dtype=bool)  # episodes that have not finished yet
     passes = np.zeros(episodes, dtype=np.int64)  # gates passed so far
@@ -221,6 +225,7 @@ def evaluate_race(
             "max": int(passes.max()),
         },
         "lap_completion_rate": float(lap_done.mean()) if start == "start_line" else None,
+        "by_max_thrust_quartile": thrust_quartiles(thrust_factor, thrust_range, lap_done, three_in_a_row, start),
         "lap_time_s": (
             {"best": float(min(lap_times)), "mean": float(np.mean(lap_times))} if lap_times else None
         ),
@@ -230,6 +235,50 @@ def evaluate_race(
         },
         "crashes_by_gate": {int(g): int(c) for g, c in enumerate(crashes_by_gate) if c},
     }
+
+
+def thrust_quartiles(
+    thrust_factor: np.ndarray, half_width: float, lap_done: np.ndarray, three_in_a_row: np.ndarray, start: str
+) -> list[dict] | None:
+    """Score the episodes in four groups by how strong their motors were, weakest first.
+
+    `thrust_factor` is each episode's drawn maximum thrust as a factor on the nominal, drawn uniformly from
+    `1 - half_width` to `1 + half_width`, so the four groups are the four equal quarters of that range (the weakest
+    quarter is the lowest values). Returns `None` when the maximum thrust is not randomized.
+    """
+    if half_width <= 0.0:
+        return None
+    edges = 1.0 + half_width * np.array([-1.0, -0.5, 0.0, 0.5, 1.0])
+    group = np.clip(np.digitize(thrust_factor, edges[1:-1]), 0, 3)
+    rows = []
+    for q in range(4):
+        here = group == q
+        rows.append({
+            "thrust_factor_low": float(edges[q]),
+            "thrust_factor_high": float(edges[q + 1]),
+            "episodes": int(here.sum()),
+            "laps": int(lap_done[here].sum()) if start == "start_line" else None,
+            "lap_completion_rate": float(lap_done[here].mean()) if start == "start_line" and here.any() else None,
+            "three_gates_rate": float(three_in_a_row[here].mean()) if here.any() else None,
+        })
+    return rows
+
+
+def format_thrust_quartiles(result: dict) -> list[str]:
+    """The lines that print the quartile table of an `evaluate_race` result (none when it has no quartiles)."""
+    rows = result.get("by_max_thrust_quartile")
+    if not rows:
+        return []
+    lines = ["  by the motors' maximum thrust (a factor on nominal), weakest quarter first:"]
+    for q, row in enumerate(rows, start=1):
+        if row["episodes"] == 0:
+            scored = "no episodes"
+        elif row["lap_completion_rate"] is not None:
+            scored = f"laps {row['laps']}/{row['episodes']} = {row['lap_completion_rate']:.1%}"
+        else:
+            scored = f"3 gates in a row {row['three_gates_rate']:.1%} of {row['episodes']}"
+        lines.append(f"    quarter {q} ({row['thrust_factor_low']:.3f} to {row['thrust_factor_high']:.3f}): {scored}")
+    return lines
 
 
 def randomization_note(result: dict) -> str:
@@ -259,6 +308,8 @@ def report_race(args: argparse.Namespace, policy: ppo.Policy, info: dict, drone_
     print(f"  peak speed: mean {result['peak_speed_m_per_s']['mean']:.1f} m/s, max {result['peak_speed_m_per_s']['max']:.1f} m/s")
     print(f"  episodes ended by: {result['ended_by']}")
     print(f"  crashes by gate: {result['crashes_by_gate']}")
+    for line in format_thrust_quartiles(result):
+        print(line)
     if args.out:
         args.out.write_text(json.dumps(result, indent=2), encoding="utf-8")
         print(f"  saved {args.out}")
