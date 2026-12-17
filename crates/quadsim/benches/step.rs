@@ -156,7 +156,7 @@ fn bench_race_config() -> RaceConfig {
 
 /// The racing task: the same drones, plus the gate-crossing test after every substep, the 43-value
 /// observation, the reward and the episode ends with their random resets. Drones that crash restart
-/// at once, so the time for resets is included. 1 thread, then 16.
+/// at once, so the time for resets is included. 1, 2, 4, 8, then 16 threads.
 fn race_task(c: &mut Criterion) {
     let mut group = c.benchmark_group("race_task_step");
     group.sample_size(20);
@@ -164,7 +164,7 @@ fn race_task(c: &mut Criterion) {
     let n = 2048_usize;
     let actions = action_sets(n);
     group.throughput(Throughput::Elements(n as u64));
-    for threads in [1_usize, 16] {
+    for threads in [1_usize, 2, 4, 8, 16] {
         let task = Task::Race(Box::new(bench_race_config()));
         let mut batch = Batch::with_task(n, bench_params(), task, 1, Some(threads)).unwrap();
         let obs_dim = batch.obs_dim().unwrap();
