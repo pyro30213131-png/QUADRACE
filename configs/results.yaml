@@ -1,0 +1,74 @@
+# Which policies and which tests sit behind every number in the README (milestone 8).
+# Run it with:  python -m quadrace.results --out runs/m8/results.json --markdown runs/m8/results.md
+# Paths are relative to the repo root. The checkpoints are not in git (runs/ is ignored).
+
+eval_seed: 80000        # a seed no training run or earlier evaluation used (they used 10000 to 70000)
+episodes:
+  nominal: 200          # start-line episodes with nominal physics (handoff section 9)
+  randomized: 1000      # start-line episodes with randomized physics
+  random_starts: 1000   # episodes that start anywhere on the track (3 gates in a row)
+
+baseline:
+  speeds: [3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 12.0]   # fixed speeds, m/s, every one reported
+  default_speed: 4.0                       # "the fixed low speed" of the handoff; chosen before any result was seen
+
+groups:
+  - name: figure8
+    title: "Figure-8 (milestone 5)"
+    track: configs/track_fig8.yaml
+    drone: configs/drone.yaml
+    baseline: true
+    checkpoints:
+      1: runs/m5_s1_x1.0_E3/checkpoint_000400.pt
+      2: runs/m5_s2_x1.0_strict/checkpoint_000680.pt
+      3: runs/m5_s3_x1.0_strict/checkpoint_000240.pt
+    conditions:
+      - {name: "nominal physics", opening_scale: 1.0, target: 0.95}
+
+  - name: split_s
+    title: "Split-S (milestones 6 and 7, trained at the handoff's ranges)"
+    track: configs/track_split_s.yaml
+    drone: configs/drone_swift.yaml
+    baseline: true
+    checkpoints:
+      1: runs/m7_s1_B/checkpoint_000400.pt
+      2: runs/m7_s2_B/checkpoint_000240.pt
+      3: runs/m7_s3_B/checkpoint_000160.pt
+    conditions:
+      - {name: "nominal physics", randomization_scale: 0.0, target: 0.90}
+      - {name: "randomized physics", randomization_scale: 1.0, target: 0.85}
+      - {name: "held-out physics (1.5x the ranges)", randomization_scale: 1.5, target: null}
+      - {name: "held-out physics (2.0x the ranges)", randomization_scale: 2.0, target: null}
+
+  - name: split_s_wide
+    title: "Split-S, fine-tuned at 1.5x the ranges (my extension after milestone 7)"
+    track: configs/track_split_s.yaml
+    drone: configs/drone_swift.yaml
+    baseline: false
+    checkpoints:
+      1: runs/m7w_s1/checkpoint_000640.pt
+      2: runs/m7w_s2/checkpoint_000640.pt
+      3: runs/m7w_s3/checkpoint_000360.pt
+    conditions:
+      - {name: "nominal physics", randomization_scale: 0.0, target: 0.90}
+      - {name: "randomized physics", randomization_scale: 1.0, target: 0.85}
+      - {name: "training width (1.5x the ranges)", randomization_scale: 1.5, target: null}
+      - {name: "held-out physics (2.0x the ranges)", randomization_scale: 2.0, target: null}
+
+# The training-progress video (python -m quadrace.replay_progress): one training seed from an untrained network to the
+# final policy, each flown once from the exact start line with nominal physics. "{steps}" in a label is filled in
+# with the checkpoint's own step count (millions of steps within that training stage).
+progress:
+  track: configs/track_split_s.yaml
+  drone: configs/drone_swift.yaml
+  seed: 2026
+  seconds: 14.0
+  snapshots:
+    - {label: "Untrained network", checkpoint: null}
+    - {label: "Figure-8 policy (never saw the Split-S)", checkpoint: runs/m5_s1_x1.0_E3/checkpoint_000400.pt}
+    - {label: "Split-S training, {steps}M steps", checkpoint: runs/m6_s1_B/checkpoint_000040.pt}
+    - {label: "Split-S training, {steps}M steps", checkpoint: runs/m6_s1_B/checkpoint_000120.pt}
+    - {label: "Split-S done (nominal), {steps}M steps", checkpoint: runs/m6_s1_B/checkpoint_000280.pt}
+    - {label: "Randomized physics, {steps}M more steps", checkpoint: runs/m7_s1_B/checkpoint_000400.pt}
+    - {label: "Fine-tuned at 1.5x, {steps}M more steps", checkpoint: runs/m7w_s1/checkpoint_000640.pt}
+    - {label: "Hand-written baseline, 8 m/s", baseline_speed: 8.0}
