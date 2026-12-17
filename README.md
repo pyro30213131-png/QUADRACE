@@ -1,10 +1,76 @@
 # quadrace
 
-A batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. State-based only: no camera, no hardware.
+[![CI](https://github.com/pyro30213131-png/QUADRACE/actions/workflows/ci.yml/badge.svg)](https://github.com/pyro30213131-png/QUADRACE/actions/workflows/ci.yml)
 
-**Status: milestones 0 (setup), 1 (the NumPy reference simulator), 2 (the Rust simulator), 3 (PPO and hover), 4 (gates) and 5 (the full lap at 1.0x gate openings) are done, with CI green on Windows and Ubuntu. Milestone 6 (the Split-S track) is done too, also with CI green. Milestone 7 (robustness to drag, delay and randomized physics) is done on this machine; it is not pushed yet, so it has no CI run.** The hand-written PPO learns CartPole and Pendulum about as well as Stable-Baselines3 (3 seeds each), and a policy it trains to hover on the Rust simulator passes the hover evaluation on all 3 training seeds (199 to 200 of 200 episodes within 0.1 m of the target for the final 10 s; 95% is required) ([docs/milestone-3.md](docs/milestone-3.md)). Gate racing, the project's headline task, now works on the figure-8 track: with 2.0x gate openings a policy trained for about 4 minutes passes 3 gates in a row in 200 of 200 evaluation episodes on all 3 seeds ([docs/milestone-4.md](docs/milestone-4.md)). With a curriculum that tightens the gates (2.0x, then 1.5x, then 1.0x, a 0.7 m window for the drone) the same drone completes a lap in 200 of 200 evaluation episodes at 1.0x on all 3 seeds (95% is required), in about 3.4 s at up to 20 m/s, and passes 3 gates in a row from 92% of random training starts (a stricter test I added: starting anywhere on the track, not just at rest before gate 0; the milestone 5 page explains why and how the weak first version was found and fixed, [docs/milestone-5.md](docs/milestone-5.md)). Training runs at about 200,000 environment steps per second on the RTX 4050, and the racing simulator steps 1.6 million drones per second on 16 threads. On the Swift paper's Split-S track (7 gates, with a half-loop through two stacked gates), flown by a drone that uses Swift's mass, thrust and motor lag but approximate values for everything else that has no public source, the policy completes a lap in 200 of 200 evaluation episodes on all 3 seeds (90% is required), in 5.4 to 5.7 s at up to 21 m/s, and passes 3 gates in a row from 94% to 96.5% of random starts; training took 2 to 4.5 minutes per seed, starting from the figure-8 policy ([docs/milestone-6.md](docs/milestone-6.md), which also lists what could flatter these numbers). With randomized physics, where every episode draws its own mass, inertia and thrust (each plus or minus 10%), motor lag (plus or minus 20%), drag (0 to twice the nominal), action delay (0 to 20 ms) and gate positions (plus or minus 0.1 m) and the observations carry noise, the same three policies, fine-tuned for 4 to 7 minutes, complete a lap in 89.5% to 90.9% of 1,000 evaluation episodes (85% is required), and in 61% to 62% when every range is widened to 1.5 times (held-out, no target); the milestone 7 page shows that the weaker motors account for most of the failed laps ([docs/milestone-7.md](docs/milestone-7.md)). You can watch a trained policy fly in an interactive 3D Rerun window: `python -m quadrace.viz --checkpoint <path> --rerun` for hover, `python -m quadrace.race_viz --checkpoint <path> --rerun` for racing (and `train.py --live-view` streams a race policy while it trains). Measured on one laptop (Intel i5-13450HX, release build): the Rust simulator agrees with the NumPy reference to about 1e-14 after one second of flight on 100 random states, and steps about 4.8 million drone-steps per second on 16 threads for physics alone (0.85 million on one thread) ([docs/milestone-2.md](docs/milestone-2.md)). The full spec is in [AGENT_HANDOFF.md](AGENT_HANDOFF.md); current progress is in [docs/STATUS.md](docs/STATUS.md).
+A batched quadrotor racing simulator written in Rust (exposed to Python through PyO3), plus a hand-written PPO in PyTorch that learns to fly gate courses. A small neural network sees the drone's own state and the next two gates (no camera), commands thrust and body rates 50 times a second, and learns to race a figure-8 and the Swift paper's Split-S track in simulation. State-based only: no hardware, and nothing here has been flown on a real drone.
 
-![The figure-8 track from above with a trained policy's path coloured by speed](docs/images/race_fig8_top_down.png)
+![The final lap of the fine-tuned Split-S policy, from above and from the side](docs/images/final_lap_last_frame.png)
+
+*One lap of a trained policy on the Split-S track (5.52 s, up to about 20 m/s), seen from above and from the side; colour is speed.*
+
+## Results
+
+Every number below comes from one command (`python -m quadrace.results`, [docs/milestone-8.md](docs/milestone-8.md)) on a fresh evaluation seed, with deterministic policies, 200 episodes for nominal physics and 1,000 for randomized physics. Three training seeds each. A lap is all the gates in order and then the first gate again. About plus or minus 3 points of sampling noise on a rate near 90%.
+
+| Policies | Physics | Laps completed, seeds 1 / 2 / 3 | Mean lap time (s) | Required |
+| --- | --- | --- | --- | --- |
+| Figure-8 | nominal | 100% / 100% / 100% | 3.43 / 3.45 / 3.42 | 95% |
+| Split-S | nominal | 100% / 100% / 100% | 5.48 / 5.57 / 5.58 | 90% |
+| Split-S | randomized | 89.7% / 89.0% / 87.7% | 5.57 / 5.67 / 5.69 | 85% |
+| Split-S | held-out (every range 1.5 times as wide) | 59.9% / 63.3% / 61.8% | 5.74 / 5.90 / 5.88 | reported |
+| Split-S, fine-tuned at 1.5 times the ranges | randomized | 95.7% / 95.3% / 94.9% | 5.64 / 5.76 / 5.74 | 85% |
+| Split-S, fine-tuned at 1.5 times the ranges | held-out (2.0 times the ranges) | 61.6% / 61.8% / 60.6% | 5.98 / 6.10 / 6.07 | reported |
+
+*Randomized* means every episode draws its own mass, inertia and max thrust (plus or minus 10%), motor lag (plus or minus 20%), drag (0 to twice nominal), action delay (0 to 20 ms) and gate positions (plus or minus 0.1 m), and the observations carry noise. The fine-tuned policies are my extension after milestone 7: the same policies trained further at 1.5 times those ranges. Their held-out test is 2.0 times (1.33 times their training width, the widest the 40 ms delay history supports); the other policies' held-out test is the handoff's 1.5 times. Peak speed at nominal physics is 19.5 to 21.1 m/s on both tracks.
+
+![Laps completed by physics width, for the three sets of policies and the baseline](docs/images/results_laps.png)
+
+**Against a hand-written baseline.** A waypoint controller that aims at the next gate at a fixed speed (no learning) is the reference. At its default 4 m/s the policies are **3.5 to 3.7 times faster** (mean lap time, figure-8 and Split-S). The baseline is not slow by accident: it gets faster until it stops finishing laps, so the fairer comparison is against its fastest speed that still completes 95% of laps, and there the policies are **2.5 times faster on the figure-8 (6 m/s) and 2.1 times faster on the Split-S (8 m/s, 11.4 s a lap)**. The handoff's target is at least 2 times; the Split-S margin over the strong baseline is thin, and both readings are reported.
+
+![Mean lap time of the policies against the baseline at several speeds](docs/images/results_lap_time.png)
+
+**Where it is weak.** Most of the laps lost under randomized physics are in the quarter of episodes with the weakest motors (thrust 0.90 to 0.95 of nominal): 62% of laps there, against 97% to 99% in the other three quarters. The policy cannot see its own thrust. Fine-tuning at wider ranges lifts that quarter to 84% and the 2.0-times held-out laps from about 31% to about 61%, at the price of a lap about 0.07 s slower. The hand-written baseline flies that quarter in every lap, but at 3.5 times the lap time. This is a limit of flying fast, not a hard physical limit ([docs/milestone-7.md](docs/milestone-7.md)).
+
+![Laps by motor strength](docs/images/results_weak_motors.png)
+
+## Watching it
+
+`python -m quadrace.replay_progress` flies eight snapshots (an untrained network, the figure-8 policy on the new track, three checkpoints of the Split-S training, the randomized-physics policy, the fine-tuned policy and the baseline), writes the training-progress video and the final-lap video, and records the final lap for Rerun. The still below is the last frame of the training-progress video: each panel is one deterministic flight from the same start.
+
+![The training-progress video, last frame: eight panels from an untrained network to the fine-tuned policy and the baseline](docs/images/training_progress_last_frame.png)
+
+The videos themselves (GIFs, about 2 to 3 MB each) and the Rerun recording are not in the repository: the project rules keep videos and `.rrd` files out of git. Make them with the command above, or watch a policy live with `python -m quadrace.race_viz --checkpoint <path> --rerun` (hover: `python -m quadrace.viz --checkpoint <path> --rerun`; `train.py --live-view` streams a race policy while it trains). The lap video's counter reads 9 at the end because a lap is 8 gate passes and the clip runs one second past it.
+
+## Speed
+
+Measured on one laptop (Intel i5-13450HX, 16 threads, release build), median of three runs; one "step" is one 50 Hz policy step of one drone (ten physics steps).
+
+| | 1 thread | 16 threads |
+| --- | --- | --- |
+| Physics only (16,384 drones) | 0.64 million steps/s | **4.85 million steps/s** |
+| The full racing task (2,048 drones: gates, observations, reward, resets) | 0.60 million | **2.75 million** |
+
+Training end to end (the network on the RTX 4050, the simulator on the CPU threads) runs at about **217,000 steps per second** on a run with nothing else going on. The simulator agrees with the NumPy reference to about 1e-14 after one second of flight on 100 random states ([docs/milestone-2.md](docs/milestone-2.md)), and results do not depend on the thread count.
+
+![Simulator throughput by thread count](docs/images/results_benchmark.png)
+
+## How it was built
+
+| Milestone | What | Page |
+| --- | --- | --- |
+| 0 | Setup, pinned tools, CI | [milestone-0](docs/milestone-0.md) |
+| 1 | The NumPy reference simulator (the oracle) | [milestone-1](docs/milestone-1.md) |
+| 2 | The Rust simulator, parity with the reference, threads, benchmark | [milestone-2](docs/milestone-2.md) |
+| 3 | Hand-written PPO, checked against Stable-Baselines3; hover | [milestone-3](docs/milestone-3.md) |
+| 4 | Gates, the racing task, the baseline | [milestone-4](docs/milestone-4.md) |
+| 5 | The figure-8 lap, with a curriculum that tightens the gates | [milestone-5](docs/milestone-5.md) |
+| 6 | The Split-S track (the Swift paper's) | [milestone-6](docs/milestone-6.md) |
+| 7 | Randomized physics, delay, drag, noise | [milestone-7](docs/milestone-7.md) |
+| 8 | Results, plots, videos, this README | [milestone-8](docs/milestone-8.md) |
+
+[docs/writeup.md](docs/writeup.md) explains the dynamics model, the reward, what failed and what fixed it, and what is approximate. The full spec is [AGENT_HANDOFF.md](AGENT_HANDOFF.md); current progress is [docs/STATUS.md](docs/STATUS.md).
+
+**What is approximate.** The Split-S track is the Swift authors' own `track.yaml`, and the drone uses Swift's mass, thrust and motor lag, but its inertia, arm length, torque coefficient, rate limits and controller gains have no public source and are plausible values for a 5-inch racing quad; the randomization ranges are the handoff's, not measured. So this is "the Swift paper's track, mass and thrust with approximate dynamics", not Swift's drone, and not a claim about hardware.
 
 ## Setup (native Windows, PowerShell)
 
@@ -44,7 +110,7 @@ Cargo.toml                 Cargo workspace
 pyproject.toml             maturin build configuration
 crates/quadsim/            the Rust simulator (physics, gates, the hover and race tasks, batching, PyO3 API, benchmark)
 python/quadsim/            thin Python package that re-exports the compiled module
-python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py, monitor.py) and viz.py, race_viz.py (watch a policy fly)
+python/quadrace/           ref_sim.py (NumPy reference simulator), the learning code (ppo.py, train.py, evaluate.py, monitor.py), viz.py and race_viz.py (watch a policy fly), baseline.py (the waypoint baseline), results.py, plots.py and replay_progress.py (milestone 8)
 configs/                   every physical constant and hyperparameter, as YAML
 tests/                     Python tests
 docs/                      status, milestone pages, tuning log

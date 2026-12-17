@@ -46,6 +46,9 @@ python -m quadrace.evaluate --checkpoint <path> --task configs/track_fig8.yaml  
 python -m quadrace.evaluate --checkpoint <path> --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --set randomization.scale=1.5 --episodes 1000   # randomized or held-out physics (also race_viz --set)
 python -m quadrace.race_viz --checkpoint <path> --rerun   # watch a racing policy: top-down PNG, Rerun replay
 python -m quadrace.baseline --task configs/track_split_s.yaml --drone configs/drone_swift.yaml --speed 4 --episodes 1000 --set randomization.scale=1.0   # the waypoint baseline, scored like a policy, with laps by motor-strength quartile
+python -m quadrace.results --out runs/m8/results.json --markdown runs/m8/results.md   # milestone 8: every README number (spec: configs/results.yaml; --from-json rebuilds the tables)
+python -m quadrace.plots                           # milestone 8: the five figures to runs/m8/figs (copies live in docs/images)
+python -m quadrace.replay_progress --out runs/m8/video   # milestone 8: training-progress video, lap video, final_lap.rrd (GIF unless ffmpeg is installed)
 python -m quadrace.ppo_crosscheck --env CartPole-v1 --seeds 1 2 3   # PPO vs Stable-Baselines3 (also Pendulum-v1)
 python -m quadrace.viz --checkpoint <path> --rerun # watch a hover policy fly: GIF + PNG, and the Rerun viewer
 tensorboard --logdir runs                          # training metrics
@@ -56,7 +59,7 @@ Run the single-test form while iterating. Run the full suites before reporting a
 ## Key folders
 
 - `crates/quadsim/src/`: `math.rs` (Vec3, Quat), `params.rs` (drone constants), `dynamics.rs` (rigid body, RK4), `motors.rs`, `controller.rs` (rate loop), `track.rs` (gates, crossing test), `env.rs` (state, hover task), `race.rs` (racing task: obs, reward, ends, resets, delay, noise), `randomize.rs` (domain randomization draws), `batch.rs` (rayon), `lib.rs` (PyO3 API).
-- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `curriculum.py` (curriculum stage rule), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `baseline.py` (waypoint baseline, built early in milestone 7's follow-up), `replay_progress.py` (milestone 8).
+- `python/quadrace/`: `ref_sim.py` (NumPy reference, the oracle for parity), `vec_env.py`, `ppo.py`, `train.py`, `evaluate.py`, `monitor.py` (race training metrics), `curriculum.py` (curriculum stage rule), `viz.py` (hover viewer), `race_viz.py` (race replay, live view), `baseline.py` (waypoint baseline, built early in milestone 7's follow-up), `results.py`, `plots.py`, `replay_progress.py` (milestone 8).
 - `configs/`: every physical constant and hyperparameter, as YAML.
 - `tests/`: parity and environment tests. `docs/`: status, milestone pages, tuning log.
 - `data/external/`: owner-supplied files. Never committed.

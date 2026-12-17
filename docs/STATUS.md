@@ -4,7 +4,24 @@ Last updated: 2026-12-17.
 
 ## Current milestone
 
-**Milestone 7 (robustness: drag, action delay, domain randomization): done on 2026-12-16, committed locally, not pushed (so no CI run yet).** The exit test is met on three training seeds. Milestone 6 (Split-S) is done, pushed and green (CI run #10 on `7ac43b5`); milestone 5 is done, pushed and green (run #9); milestones 0 to 4 are done with CI green. **I have not started milestone 8** (CLAUDE.md: stop after a milestone).
+**Milestone 8 (results, plots, videos, README): built on 2026-12-17; one exit-test item is open (the videos are not in the repository, see below).** Page: `docs/milestone-8.md`. The write-up the handoff asks for is `docs/writeup.md`. Milestones 0 to 7 are done and pushed; CI run #11 on `8182dc7` passed on Ubuntu and Windows. Milestone 8's work is committed locally and not pushed (so no CI run for it yet).
+
+Exit test (handoff section 10): "README shows results over 3 seeds, both videos, benchmark number, CI badge".
+
+| Part | State |
+| --- | --- |
+| Results over 3 seeds | **Done.** `python -m quadrace.results` flies all 9 policies and the baseline (9 speeds) on a fresh seed (80000); README table and `docs/milestone-8.md`. Figure-8 100% laps on all 3 seeds (need 95%); Split-S 100% (need 90%); randomized 89.7%, 89.0%, 87.7% (need 85%); fine-tuned 95.7%, 95.3%, 94.9%. |
+| Lap time against the baseline | **Met, with a caveat.** 3.5 to 3.7 times faster than the baseline at 4 m/s; against the fastest baseline speed that still completes 95% of laps, 2.5 times (figure-8, 6 m/s) and **2.1 times (Split-S, 8 m/s)**. Both are reported. |
+| Benchmark number | **Done.** Median of 3 runs: physics only 0.64 million steps/s on 1 thread, 4.85 million on 16; full racing task 0.60 and 2.75 million. Training end to end 216,661 steps/s on a clean run (target 100,000). |
+| CI badge | **In the README** (workflow "CI"). |
+| Plots | **Done.** Five figures (`docs/images/results_*.png`) from `python -m quadrace.plots`. |
+| Both videos and the Rerun recording | **Made, not committed.** `python -m quadrace.replay_progress` writes GIFs (no ffmpeg installed) and `final_lap.rrd` to `runs/m8/video/`; the README shows a still frame of each. CLAUDE.md says not to commit videos or `.rrd`. **Open: where they should live (your call).** |
+| Write-up, one page per milestone | **Done** (`docs/writeup.md`; pages 0 to 8). |
+| Tests | 50 new (results 20, plots 14, replay_progress 16). |
+
+## Milestone 7 (done 2026-12-16; pushed, CI run #11 green)
+
+**Milestone 7 (robustness: drag, action delay, domain randomization): done on 2026-12-16.** The exit test is met on three training seeds. Milestone 6 (Split-S) is done, pushed and green (CI run #10 on `7ac43b5`); milestone 5 is done, pushed and green (run #9); milestones 0 to 4 are done with CI green.
 
 Milestone 7 exit test (handoff section 10): at least 85% lap completion with randomized physics on the Split-S. The held-out result (every range 1.5 times as wide) is reported with no target (handoff section 9).
 
@@ -21,7 +38,7 @@ Milestone 7 exit test (handoff section 10): at least 85% lap completion with ran
 | Before training (milestone 6 policies, scale 1) | Laps 14.0%, 34.5%, 25.0%; at scale 0 exactly the milestone 6 numbers. |
 | Independent NumPy recount (positions at 50 Hz, each episode's real gate positions) | Lap verdicts agree in 3,000 of 3,000 episodes at scale 1 and 2,999 of 3,000 at scale 1.5; the reward channel agrees every time. |
 | Where it fails | Mostly the weaker-motor draws: laps by quarter of the max-thrust draw 66% to 67% in the weakest quarter, 96% to 100% in the others; each other quantity on its own is at 97% to 100% (delay up to 20 ms too). Delay 0 to 40 ms zero-shot: 68% to 75%. |
-| CI | **Not run** (nothing pushed since run #10). |
+| CI | **Green**: run #11 on `8182dc7` passed on Ubuntu and Windows. |
 | Follow-up 2 2026-12-17 (owner asked: fine-tune at wider ranges): each seed trained further at `randomization.scale=1.5` (27 min each, goal met; checkpoints `runs/m7w_s1/checkpoint_000640.pt`, `m7w_s2/checkpoint_000640.pt`, `m7w_s3/checkpoint_000360.pt`, not committed) | **Done.** 1,000 fresh episodes (seed 70000), laps old to wide: scale 1 86.6% to 90.3% to 94.7% to 96.0%; scale 1.5 about 60% to 85% to 87%; **new held-out scale 2.0** about 30% to 62% to 63%; nominal 100% both. Weakest motor quarter at scale 1: 55% to 66% to 83% to 86%. **Mean lap at scale 1 is 0.07 s slower** (5.64, 5.76, 5.75 s), not faster. The baseline still beats the policies on reliability at 2.0 (85% against 62%) and is 3 times slower. 3 more training runs. |
 | Follow-up 2026-12-17 (owner's decision: keep the nominal action mapping with the true thrust drawn per episode; do not scale actions by the draw) | **Done, nothing tuned.** Laps by motor-strength quartile (2,000 episodes, seed 60000): weakest quarter 69.6%, 60.6%, 57.7%; the other quarters 96% to 100%. The waypoint baseline (`baseline.py`, built early at the owner's request) on the same episodes: 100% of laps in the weakest quarter at 4 and 5 m/s (20.5 s and 17.1 s laps), 96.6% at 6 m/s (14.9 s). So the weakest motors are flyable; the policies lose laps flying 19 to 22 m/s near the thrust limit. Policies are 2.6 to 3.7 times faster than the baseline. |
 
@@ -31,7 +48,8 @@ Milestone 6 stays done (`docs/milestone-6.md`), and so do milestones 3, 4 and 5.
 
 ## Owner actions (what only you can do)
 
-1. **Push when you want.** Local commits not pushed: the milestone 6 CI note (`225d128`) and the milestone 7 commits. Say push and I will push and read the CI run.
+1. **Decide where the videos live** (milestone 8's one open exit-test item). Options: attach the two GIFs and the `.rrd` to a GitHub release (public), commit one small GIF with your OK, or keep them local (the README then shows stills). Also: install ffmpeg for MP4 (the smallest build is 109.5 MB, over the 100 MB ask-first line; GIFs work without it); which baseline speed is "the baseline" for the 2 times claim (4 m/s gives 3.5 times, the fastest reliable speed gives 2.1 times); whether to publish the nine final checkpoints (1.8 MB each).
+1b. **Push when you want.** Milestone 8's commits are local. Say push and I will push and read the CI run.
 2. **Approve one sentence for the handoff** (the reading of "opening 1.0 m" is backed by evidence, 2026-12-15): the Swift authors' own code (`gate.py`, Zenodo record 7955278) builds a gate with its corners at `size / 2` from the centre, `size = 1.45`, and a 0.3 m border outside that. So "opening" is the full inner side and `h = opening / 2`, as I implemented (`h = 0.5 m` at 1.0x). The handoff defines `h` as half the opening, so nothing changes in the code. If you agree, I would add this sentence to the figure-8 gate line of `AGENT_HANDOFF.md` and bump it to 1.3: "Opening is the full inner side length of the square, so `h = opening / 2`." I have not edited the handoff. (If it had meant `h = 1.0 m`, the gates would be twice as wide, i.e. easier than what was tested.)
 3. **Look at it.** `.venv\Scripts\rerun.exe runs\renders\m7_split_s_randomized_seed1.rrd` opens four drones, each with its own drawn physics, flying the Split-S (milestone 7). The pre-physics replays are kept in `runs\renders\pre_milestone7\` (the figure-8 and the Split-S before randomization). Say go when you want milestone 8.
 4. **Gate frames of gates 4 and 5 (a deviation from the handoff, your call).** The handoff says to cap the curriculum so their frames never overlap; with the authors' own sizes they already overlap by 7 cm at scale 1.0 (clearing them needs scale 0.95, a smaller gate than the real track's). I capped the scale at 1.0 and never widened. Say if you want the literal rule (0.95, which would need a retrain of milestones 6 and 7). Details in `docs/milestone-6.md`, "Choices worth knowing", item 3.
@@ -45,11 +63,13 @@ Measured on this machine (Rust 1.100.0, Python 3.12.10, NumPy 2.5.4), 2026-12-16
 
 | Check | Result |
 | --- | --- |
-| `pytest -q` | 374 passed in 157 s (325 before milestone 7, plus 14 for the reference simulator's delay and randomized drones, 24 for the Rust randomization, the evaluation and the viewer, and 11 for the baseline and the motor-strength quartiles) |
+| `pytest -q` (2026-12-17, after milestone 8) | **424 passed** in 207 s (374 before, plus 50 for the results, plots and video code) |
+| `pytest -q` (2026-12-16, milestone 7) | 374 passed in 157 s (325 before milestone 7, plus 14 for the reference simulator's delay and randomized drones, 24 for the Rust randomization, the evaluation and the viewer, and 11 for the baseline and the motor-strength quartiles) |
 | `cargo test -p quadsim` | 172 passed, 0 failed (13 randomization, 66 racing task, 22 gates, the rest earlier) |
 | Randomized Split-S evaluation, scale 1, seeds 1, 2, 3 (1,000 episodes, seed 50000) | laps 90.9%, 89.9%, 89.5% (need 85%). Held-out scale 1.5: 61.3%, 61.9%, 61.5%. Randomization off: 200 / 200 laps, random starts 98.1%, 96.9%, 97.4%. NumPy recount agrees on 2,999 or more of every 3,000 lap verdicts. Details in `docs/milestone-7.md`. |
 | Mutation check on `randomize.rs` and the milestone 7 parts of `race.rs` | 23 deliberate bugs, all caught (20 on the first pass; the boundary of the delay window, noise on the second gate's corners and the hover action's thrust scale needed tests, added) |
-| `cargo bench -p quadsim -- race_task_step` (release) | 0.63 million steps per second on 1 thread, 3.6 million on 16 (milestone 4: 0.46 and 1.6; no slowdown, the gap is noise I did not chase) |
+| `cargo bench -p quadsim` (release, 2026-12-17, median of 3 runs) | physics only 0.64 million steps/s on 1 thread, 4.85 million on 16; full racing task 0.60 and 2.75 million (2, 4, 8 threads in `docs/milestone-8.md`). Single runs moved by 20% or more. |
+| Training speed, one clean Split-S run (2026-12-17) | 216,661 steps/s end to end (target 100,000); the three concurrent fine-tunes logged 56,000 each because they shared the machine |
 | Race evaluation at 1.0x, strict recipe, seeds 1, 2, 3 (fresh seed 30000) | laps 200 / 200 each, lap 3.40 to 3.45 s; 3 gates from 1,000 random starts 92.2%, 91.9%, 91.7%. With 0.3 added action noise: laps 88%, 55%, 89%, random starts 85%, 71%, 84% (the first-round policy: 32% and 46%). Details in `docs/milestone-5.md`. |
 | Split-S evaluation (milestone 6, nominal physics), Swift drone, seeds 1, 2, 3 (fresh seed 30000) | laps 200 / 200 each (exact start too), lap 5.40 / 5.70 / 5.54 s; 3 gates from 1,000 random starts 94.2%, 96.3%, 96.5%. Independent NumPy recount agrees (38, 36, 37 passes in 30 s). With 0.3 added action noise: laps 97%, 75%, 92%, random starts 93%, 90%, 91%. Zero-shot at 1.0 m openings: laps 100%, random starts 46%, 54%, 64%. Details in `docs/milestone-6.md`. |
 | Race evaluation, handoff settings, 20 million steps, seeds 1, 2, 3 | 3 gates in a row from the start line (0.1 m start noise): 200, 200, 200 of 200 (need 180); every episode also completes laps (3.36 to 3.39 s, 72 gates in 30 s). From random training starts: 187, 185, 193 of 200. Independent NumPy check of the passes on true positions agrees (72 each). |
@@ -159,7 +179,7 @@ The individual numbers (parity differences, throughput table, physics checks, PP
 
 ## Next
 
-When you say go, milestone 8 is the results milestone (handoff section 10, row 8): the hand-tuned baseline controller (`baseline.py`, a cascaded controller that flies gate to gate at a fixed low speed), plots, the training-progress video, the Rerun recording, the README with results over 3 seeds, and the benchmark chart. The handoff's results table asks for the best and mean lap time reported and at least 2 times faster than the baseline. Open before it: the push of the milestone 6 and 7 commits and their CI run, the handoff sentence (Owner actions, item 2) and the thrust reading (item 5). I have not started milestone 8.
+Milestone 8 is the last milestone in the handoff, and it is built. What remains is your decisions (Owner actions, item 1: where the videos live, ffmpeg, the baseline speed, publishing checkpoints), the open handoff questions (the handoff sentence in item 2, the gate-frame rule in item 4, action clipping, the 0.1 m start noise), and a push with its CI run. After that, `docs/future-ideas.md` lists ideas that are not on the handoff's list; none is started.
 
 ## Parked ideas (not to be worked on)
 
