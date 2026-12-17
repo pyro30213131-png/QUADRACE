@@ -1,6 +1,6 @@
 # Milestone 8: results, plots, videos, README
 
-> **Milestone 8 is built.** The README shows the results over 3 seeds, the measured benchmark number and the CI badge, and `docs/writeup.md` is the write-up the handoff asks for. The two videos and the Rerun recording are GIFs and an `.rrd` file, kept out of git (`CLAUDE.md`) and hosted as assets of the GitHub release `milestone-8` (your decision, 2026-12-17); the README embeds the GIFs from there and keeps a still frame of each in `docs/images/`. The exit test is met once that release is published (see STATUS.md).
+> **Milestone 8 is done.** The README shows the results over 3 seeds, the measured benchmark number and the CI badge, and `docs/writeup.md` is the write-up the handoff asks for. The two videos and the Rerun recording are GIFs and an `.rrd` file, kept out of git (`CLAUDE.md`) and hosted as assets of the GitHub release `milestone-8` (your decision, 2026-12-17); the README embeds the GIFs from there and keeps a still frame of each in `docs/images/`. The release was published on 2026-12-17 and the exit test is met.
 
 ## What was built
 
@@ -110,7 +110,7 @@ The full list is in `docs/writeup.md`. The ones that change how to read this pag
 
 ## Open questions
 
-1. **Decided 2026-12-17: the videos and the Rerun recording live as assets of a GitHub release, `milestone-8`.** The README links and embeds them from there. The interactive replay is the `.rrd` file (download and `rerun final_lap.rrd`); I did not test Rerun's web viewer with a link to the asset, and GitHub's asset hosting may block it.
+1. **Decided and done 2026-12-17: the videos and the Rerun recording live as assets of a GitHub release, `milestone-8`** (tag on `ea7249b`; the asset URLs return 200 and both GIFs render in the README). The README links and embeds them from there. The interactive replay is the `.rrd` file (download and `rerun final_lap.rrd`); I did not test Rerun's web viewer with a link to the asset, and GitHub's asset hosting may block it.
 2. **Install ffmpeg for MP4?** The smallest build (`Gyan.FFmpeg.Essentials`, a portable zip from GitHub, no admin rights) is 109.5 MB, over the 100 MB ask-first threshold. GIFs work without it.
 3. **Which baseline speed is "the baseline"?** I report 4 m/s (3.5 times) and the strongest reliable speed (2.1 times).
 4. **Publish the nine final checkpoints?** They are about 1.8 MB each, but `CLAUDE.md` says not to commit checkpoints. A release attachment would let others reproduce the table.
