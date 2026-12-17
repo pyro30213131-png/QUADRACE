@@ -103,3 +103,16 @@ Settings of the final recipe (`docs/milestone-7.md`): **milestone 6's recipe, wi
 Not changed, and not needed: reward terms, the observation, the action mapping, the rate limits and gains.
 
 Tried and not kept: **trial A** above (stopped itself as stalled; its checkpoints are in `runs/m7_s1_A`, not committed).
+
+## 2026-12-17: fine-tune at the wider ranges (milestone 7 follow-up, owner's request)
+
+Settings: each seed's milestone 7 policy (`runs/m7_s1_B/checkpoint_000400.pt`, `m7_s2_B/checkpoint_000240.pt`, `m7_s3_B/checkpoint_000160.pt`) was trained further with `randomization.scale=1.5` (every range 1.5 times the handoff's), entropy bonus 0.001, `reset.start_line_fraction=0.2`, stage goal 85% laps and 80% of random starts passing 3 gates (evaluated at scale 1.5, twice in a row), 150,000,000-step budget, evaluation every 40 updates. Runs `m7w_s1`, `m7w_s2`, `m7w_s3`, 3 runs at once, 27 minutes each, about 56,000 steps per second each. Nothing else changed: no reward, observation, action mapping or gain changed.
+
+| Change | Before | After | Reason and result |
+| --- | --- | --- | --- |
+| Training physics width | `randomization.scale=1.0` | **1.5** | The owner asked to fine-tune at wider ranges after the weakest-motor finding (`docs/milestone-7.md`). Goal met on all 3 seeds (best evaluations at updates 640, 640 and 360 of 1,144; stopped at 94M, 89M and 94M steps). Held-out 2.0 (new) and 1.5, 1.0 and 0 on fresh seed 70000: see the milestone page. |
+| Stage goal | 90% laps, 85% of random starts | **85% laps, 80% of random starts** | Training at 1.5 is harder (the policies started at about 60% laps there); the goal is the exit-test bar, not above it. |
+
+Result in one line: laps at scale 1 rose from 86.6% to 90.3% (before) to 94.7% to 96.0% (after), at 1.5 from about 60% to 85% to 87%, at the new held-out 2.0 from 29% to 34% to 62% to 63%; the mean lap at scale 1 is 0.07 to 0.08 s slower (about 1.3%).
+
+Not changed, and not tried: the weak-motor draws were not over-sampled, and no thrust-margin term was added.

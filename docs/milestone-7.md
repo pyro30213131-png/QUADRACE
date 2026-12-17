@@ -123,6 +123,53 @@ With randomization off the baseline completes 200 of 200 laps at 3, 4, 5 and 6 m
 
 Files (not committed): `runs/m7_eval/thrust_quartiles.json` holds every number above.
 
+## Follow-up 2 (2026-12-17): fine-tuned at 1.5 times the ranges
+
+You asked for fine-tuning at wider ranges "and see how it works out". Each seed's policy was trained further with every range 1.5 times as wide (`randomization.scale=1.5`; settings in `docs/tuning-log.md`), about 27 minutes per seed. All three met the goal (85% laps and 80% of random starts at scale 1.5). **Scale 1.5 is therefore no longer held-out for these policies; I added scale 2.0 as the new held-out test** (mass, inertia, thrust and gates move 20% / 0.2 m, motor lag 40%, drag up to 4 times, delay up to 40 ms in whole 2 ms steps, noise 2 times). Nothing else was changed. "Old" below is the milestone 7 policy (trained at scale 1) and "wide" the same seed fine-tuned, each at its own best checkpoint (`runs/m7w_s*/`, not committed).
+
+Evaluated on **1,000 fresh start-line episodes, seed 70000** (never used for training or for choosing a checkpoint; each run chose its best checkpoint by its own training-time evaluations), the same episodes for old and wide. About plus or minus 3 points on the all-episodes rates and 5 to 6 on a quarter (about 250 episodes).
+
+**Laps completed (old to wide), seeds 1 / 2 / 3:**
+
+| Physics width | Old | Wide | Waypoint baseline, 4 / 5 / 6 m/s |
+| --- | --- | --- | --- |
+| 0 (nominal) | 100% / 100% / 100% | 100% / 100% / 100% | 100% |
+| 1 (training width of the old policies) | 90.3% / 88.4% / 86.6% | **95.5% / 94.7% / 96.0%** | 100% / 100% / 99.2% (seed 60000) |
+| 1.5 (training width of the wide policies) | 60.1% / 59.4% / 59.7% | **86.5% / 84.9% / 85.7%** | 96.8% / 99.3% / 90.6% (seed 60000) |
+| **2.0 (new held-out)** | 28.7% / 28.5% / 34.0% | **63.4% / 61.5% / 61.7%** | 84.8% / 85.7% / 72.4% |
+
+**Weakest motor quarter (laps, old to wide):**
+
+| Physics width | Quarter's thrust factor | Old | Wide |
+| --- | --- | --- | --- |
+| 1 | 0.90 to 0.95 | 65.6% / 61.7% / 55.3% | **83.8% / 82.6% / 86.2%** |
+| 1.5 | 0.85 to 0.925 | 15.4% / 16.2% / 17.4% | **58.5% / 54.5% / 55.7%** |
+| 2.0 | 0.80 to 0.90 | 2.0% / 2.0% / 1.2% | **26.9% / 22.9% / 22.1%** |
+
+(Other quarters at scale 1: wide 96% to 100%. At 2.0 the baseline's weakest quarter is 84.6% at 4 m/s, 83.8% at 5 m/s and 51.8% at 6 m/s.)
+
+**Mean lap time (s) over the laps that were completed, old to wide:**
+
+| Physics width | Old | Wide |
+| --- | --- | --- |
+| 0 | 5.48 / 5.57 / 5.58 | 5.50 / 5.63 / 5.72 (plus 0.02, 0.06, 0.14) |
+| 1 | 5.57 / 5.68 / 5.68 | 5.64 / 5.76 / 5.75 (plus 0.07, 0.08, 0.07) |
+| 1.5 | 5.76 / 5.90 / 5.90 | 5.78 / 5.90 / 5.88 |
+| 2.0 | 5.94 / 6.06 / 6.16 | 6.00 / 6.10 / 6.09 |
+
+Random starts passing 3 gates in a row: scale 0 old 97.7% / 96.8% / 97.5%, wide 97.8% / 97.6% / 94.9%; scale 1 old 92.0% / 93.5% / 93.1%, wide 96.5% / 96.8% / 94.6%; 1.5 old 72% to 76%, wide 90%; 2.0 old 49% to 54%, wide 72% to 75%.
+
+**What it shows.**
+
+- **It works.** At the training width of the old policies laps rose 5 to 10 points (to 95% to 96%), at 1.5 from about 60% to about 86%, and at the new held-out 2.0 from about 30% to about 62%. Nominal laps stay at 100% on all seeds. The weak-motor quarter at scale 1 went from 55% to 66% to 83% to 86%.
+- **The lap time did not come down; it went up a little**, about 0.07 s (1.3%) at scale 1 and 0.02 to 0.14 s at nominal, as I guessed earlier (a guess that was not tested until now). The best single laps are 0.05 to 0.1 s slower too (scale 1: 5.14, 5.22, 5.28 s against 5.08, 5.14, 5.20 s). At 1.5 and 2.0 the old and wide numbers are not like for like, because the old policies complete only the easier episodes; use the 0 and 1 rows for lap time. The policies are still about 3 times faster than the baseline (5.6 to 5.8 s against 17.1 s at 5 m/s).
+- **The weakest motors are improved, not solved.** At scale 1 the weak quarter is at 83% to 86% laps against 100% for the baseline at 4 and 5 m/s, and the wide policies still fall to 55% to 59% there at 1.5 and 22% to 27% at 2.0. At 2.0 the baseline completes about 85% of laps at 4 and 5 m/s against the policies' 62%, so the baseline is still the more reliable controller there; it is 3 times slower.
+- **Small loss on one nominal number:** seed 3's random starts at scale 0 fell from 97.5% to 94.9% (the others are unchanged). That is a little more than the roughly 1.7 points of noise between two such rates on 1,000 episodes, so probably real but small; I did not look into it.
+- **I did not separate which wider range helped** (thrust, mass, delay, drag, noise or gate movement): all of them were widened together.
+- The three fine-tuned checkpoints were not run through the exit test's seed 50000; their scale 1 numbers above are on seed 70000.
+
+Files (not committed): `runs/m7_eval/wide_vs_old.json` holds every number; training logs `runs/m7w_s1.log` to `runs/m7w_s3.log`.
+
 ## What happened, including what did not work
 
 1. **Zero-shot** (above): 14% to 35% laps at scale 1.
